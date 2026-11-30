@@ -1,0 +1,48 @@
+#ifndef VOICE_H
+#define VOICE_H
+
+#include <stdint.h>
+#include "Audio_Config.h"
+
+// Single polyphonic synth voice with wavetable mix, short attack,
+// exponential decay, and 4-speaker panning. Pure integer math.
+class Voice {
+ public:
+  // Starts the voice with precomputed fixed-point parameters.
+  void trigger(uint32_t phaseInc,
+               WaveMix mix,
+               uint16_t decayK_q15,
+               const int16_t gains[AUDIO_NUM_CHANNELS]);
+
+  // Stops the voice immediately.
+  void stop();
+
+  // Renders 'frames' samples and adds them into the interleaved 4-ch int32 bus.
+  void render(int32_t* mixBus, int frames);
+
+  bool isActive() const { return _active; }
+
+  // Current envelope level (used for stealing the quietest voice when full).
+  int32_t currentLevel() const { return _active ? _env : 0; }
+
+ private:
+  bool _active = false;
+  bool _inAttack = false;
+
+  uint32_t _phase = 0;
+  uint32_t _phaseInc = 0;
+
+  WaveMix _mix = {0, 0, 0};
+  const int16_t* _sineTbl = nullptr;
+  const int16_t* _sawTbl = nullptr;
+  const int16_t* _sqrTbl = nullptr;
+
+  int32_t _env = 0;          // Q24 envelope (0 .. 1<<24)
+  int32_t _attackStep = 0;   // Q24 increment per sample during attack
+  uint16_t _decayK = 32767;  // Q15 exponential multiplier applied every 16 samples
+  uint8_t _decayTick = 0;
+
+  int16_t _gains[AUDIO_NUM_CHANNELS] = {0, 0, 0, 0}; // Q15 speaker gains
+};
+
+#endif // VOICE_H
