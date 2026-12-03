@@ -15,10 +15,23 @@
 #define AUDIO_BLOCK_FRAMES 128
 #define AUDIO_DMA_BUF_COUNT 6
 
-// 4 active speaker channels packed inside an 8-slot TDM frame (128 BCLKs/frame,
-// which is required for MAX98357A to lock into 16-bit TDM mode).
+// 4 active speaker channels packed inside a TDM frame.
+// The MAX98357A expects the canonical 8-slot x 16-bit TDM frame (128 BCLK per
+// frame) so that its bit-depth detector locks on; slots 4..7 carry zeros.
 #define AUDIO_NUM_CHANNELS 4
 #define AUDIO_TDM_TOTAL_SLOTS 8
+#define AUDIO_TDM_WS_WIDTH 1  // 1 BCLK sync pulse -> MAX98357A detects TDM mode
+#define AUDIO_TDM_BIT_SHIFT 1  // data starts one BCLK after the sync edge
+
+// TDM slot mask: which slots carry audio. Only these four slots are fed with
+// data; the remaining slots are clocked out as zeros.
+//
+// Note on skip_mask: the C6 register docs say the skip bit must be cleared
+// "when all the data stored in the DMA TX buffer is for enabled channels",
+// which is exactly our layout (4 samples per frame = FL, FR, RL, RR). Do NOT
+// set it: the DMA buffer is sized from the active slot count.
+#define AUDIO_TDM_SLOT_MASK                                                            \
+  (I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3)
 
 // Polyphony, command queue and envelope limits.
 #define AUDIO_MAX_VOICES 8

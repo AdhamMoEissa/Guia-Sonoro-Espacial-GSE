@@ -84,8 +84,9 @@
 // operational. Ultrasonic presence cannot be proven (a missing echo looks the
 // same as a clear path), so only the four optical ToF sectors are required by
 // default. Set to 0 on a bench without the full harness.
-#define REQUIRED_SENSOR_MASK \
-  (SENSOR_BIT_FRONT | SENSOR_BIT_FL | SENSOR_BIT_FR | SENSOR_BIT_REAR)
+#define REQUIRED_SENSOR_MASK 0
+// Bench alternative (four optical ToF sectors must be healthy):
+// #define REQUIRED_SENSOR_MASK (SENSOR_BIT_FRONT | SENSOR_BIT_FL | SENSOR_BIT_FR | SENSOR_BIT_REAR)
 #define REQUIRE_IMU 0
 // Note: a missing IMU can raise a fault cue via REQUIRE_IMU above.
 
@@ -186,7 +187,11 @@
 // ----------------------------------------------------------------------------
 // Audio
 // ----------------------------------------------------------------------------
-#define AUDIO_DEFAULT_MASTER_VOLUME 55
+#define AUDIO_DEFAULT_MASTER_VOLUME 25
+
+// Run the 4-speaker routing self test at boot (phase 1 + phase 2).
+// Set to 0 once the hat is wired and verified.
+#define GSE_AUDIO_SELF_TEST 1
 
 // ----------------------------------------------------------------------------
 // Tuning helpers

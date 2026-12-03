@@ -38,6 +38,10 @@ void setup() {
   if (audioOk) {
     audioSetMasterVolume(AUDIO_DEFAULT_MASTER_VOLUME);
     Serial.println("[OK] Audio engine running (32 kHz, 4-ch TDM).");
+#if GSE_AUDIO_SELF_TEST
+    Serial.println("[SELFTEST] starting speaker routing test...");
+    audioSelfTest();
+#endif
   } else {
     Serial.println("[ERR] Audio engine failed to initialise.");
   }

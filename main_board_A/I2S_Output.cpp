@@ -23,18 +23,23 @@ bool i2sOutputInit() {
     return false;
   }
 
-  // Active slots 0..3 for FL, FR, RL, RR inside an 8-slot (128-BCLK) TDM frame.
-  i2s_tdm_slot_mask_t activeSlots = static_cast<i2s_tdm_slot_mask_t>(
-      I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3);
+  // Active slots 0..3 for FL, FR, RL, RR inside the 8-slot (128-BCLK) TDM frame.
+  // The DMA buffer holds one sample per active slot (FL, FR, RL, RR); the C6
+  // TDM block maps them onto the enabled slots and clocks zeros into 4..7.
+  i2s_tdm_slot_mask_t activeSlots =
+      static_cast<i2s_tdm_slot_mask_t>(AUDIO_TDM_SLOT_MASK);
 
   i2s_tdm_config_t tdmCfg = {};
   tdmCfg.clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
 
-  // PCM Short Sync outputs a 1-BCLK LRC pulse, which triggers TDM mode on MAX98357A.
+  // PCM Short Sync outputs a 1-BCLK LRC pulse, which is what makes the
+  // MAX98357A switch from I2S mode into TDM mode.
   tdmCfg.slot_cfg = I2S_TDM_PCM_SHORT_SLOT_DEFAULT_CONFIG(
       I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, activeSlots);
-  tdmCfg.slot_cfg.total_slot = AUDIO_TDM_TOTAL_SLOTS; // 8 slots -> 128 BCLKs/frame
-  tdmCfg.slot_cfg.skip_mask = false;                  // Zero-pad unused slots 4..7
+  tdmCfg.slot_cfg.ws_width = AUDIO_TDM_WS_WIDTH;
+  tdmCfg.slot_cfg.bit_shift = AUDIO_TDM_BIT_SHIFT;
+  tdmCfg.slot_cfg.total_slot = AUDIO_TDM_TOTAL_SLOTS;  // 8 slots -> 128 BCLKs/frame
+  tdmCfg.slot_cfg.skip_mask = false;  // buffer holds enabled-channel data only
 
   tdmCfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   tdmCfg.gpio_cfg.bclk = static_cast<gpio_num_t>(AUDIO_PIN_BCLK);

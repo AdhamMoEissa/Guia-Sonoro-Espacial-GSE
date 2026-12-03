@@ -1,5 +1,6 @@
 #include "Audio_Engine.h"
 
+#include <Arduino.h>
 #include <atomic>
 #include <math.h>
 
@@ -206,6 +207,51 @@ void audioStopAll() {
   AudioCommand cmd = {};
   cmd.type = CMD_STOP_ALL;
   pushCommand(cmd);
+}
+
+void audioSelfTest() {
+  // Phase 1: one channel at a time, distinct pitch per channel.
+  struct SelfTestStep {
+    SpeakerId speaker;
+    float freqHz;
+    const char* name;
+  };
+  static const SelfTestStep steps[4] = {
+      {SPEAKER_FL, 440.0f, "FRONT-LEFT  440 Hz"},
+      {SPEAKER_FR, 660.0f, "FRONT-RIGHT 660 Hz"},
+      {SPEAKER_RL, 880.0f, "REAR-LEFT   880 Hz"},
+      {SPEAKER_RR, 1320.0f, "REAR-RIGHT 1320 Hz"},
+  };
+
+  Serial.println("[SELFTEST] phase 1: one speaker at a time");
+  for (int i = 0; i < 4; ++i) {
+    audioStopAll();
+    delay(150);
+    Serial.printf("[SELFTEST] expect %s on its own speaker\n", steps[i].name);
+    audioPlayOnSpeaker(steps[i].freqHz, WAVE_SINE, 900, steps[i].speaker);
+    delay(1000);
+  }
+
+  // Phase 2: all four channels at once. A correctly wired rig gives one pitch
+  // per speaker; a broken one gives every speaker the whole chord.
+  audioStopAll();
+  delay(200);
+  Serial.println("[SELFTEST] phase 2: all four channels at once (expect one pitch per speaker)");
+  for (int ch = 0; ch < AUDIO_NUM_CHANNELS; ++ch) {
+    VoiceParams p = {};
+    p.phaseInc = freqToPhaseInc(steps[ch].freqHz);
+    p.mix = WAVE_SINE;
+    p.attackMs = 5;
+    p.decayMs = 2500;
+    p.expDecay = false;
+    p.priority = 1;
+    p.gains[ch] = 32767;
+    audioPlayVoice(p);
+  }
+  delay(2600);
+  audioStopAll();
+  delay(200);
+  Serial.println("[SELFTEST] done");
 }
 
 void audioRenderBlock(int16_t* outInterleaved, int frames) {

@@ -50,6 +50,16 @@ bool audioPlayTone(float freqHz, WaveMix mix, uint16_t durationMs, int16_t azimu
 // Plays a synthesized tone directly on one speaker (channel testing).
 bool audioPlayOnSpeaker(float freqHz, WaveMix mix, uint16_t durationMs, SpeakerId speaker);
 
+// Hardware bring-up self test:
+//   phase 1 - one channel at a time, each with its own pitch
+//             (FL 440 Hz, FR 660 Hz, RL 880 Hz, RR 1320 Hz)
+//   phase 2 - all four channels at once, one distinct pitch per channel
+// What you hear identifies the failure mode:
+//   single pitch per speaker      -> TDM works, straps are wrong or swapped
+//   every speaker plays one pitch -> both amps are on the same TDM slot
+//   every speaker plays a chord   -> the amps are not in TDM mode
+void audioSelfTest();
+
 // Begins a click-free release of all active voices.
 void audioStopAll();
 

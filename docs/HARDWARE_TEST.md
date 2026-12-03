@@ -86,18 +86,23 @@ Notes:
 
 1. **Boot log (115200 baud).** `spatialInit()` prints a pass/fail line per
    sensor — this validates the rig from `WIRING.md` again before audio starts.
-2. **Speaker/slot check.** Temporarily add this right after `audioInit()`
-   succeeds in `main_board_A.ino`:
-   ```cpp
-   const SpeakerId check[4] = {SPEAKER_FL, SPEAKER_FR, SPEAKER_RL, SPEAKER_RR};
-   for (uint8_t i = 0; i < 4; ++i) {
-     audioPlayOnSpeaker(440.0f, WAVE_SINE, 500, check[i]);
-     delay(700);
-   }
-   ```
-   Expect four 440 Hz beeps stepping FL → FR → RL → RR. If one beep comes
-   from the wrong speaker, that board's `SD`/`GAIN` strapping doesn't match
-   its slot — fix the strap, not the code. Remove the snippet afterwards.
+2. **Speaker/slot self test.** `GSE_AUDIO_SELF_TEST` is `1` in `Config.h`, so
+   the firmware runs `audioSelfTest()` at boot:
+
+   - **Phase 1** — one channel at a time, each with its own pitch:
+     FL 440 Hz, FR 660 Hz, RL 880 Hz, RR 1320 Hz (1 s each).
+   - **Phase 2** — all four channels at once, one pitch per channel.
+
+   Read the result:
+
+   | What you hear | Meaning |
+   | --- | --- |
+   | Each speaker plays exactly one pitch | TDM works; routing is correct |
+   | Both speakers play the *same* single pitch | both amplifiers are strapped to the same TDM slot |
+   | Both speakers play a pitch, but the wrong one | the slot straps do not match the wiring diagram |
+   | Every speaker plays the whole chord | the amplifiers are **not** in TDM mode (see below) |
+   | Distorted / crackly | bit alignment: try `AUDIO_TDM_BIT_SHIFT` 0 instead of 1 |
+
 3. **Sonification sanity.** Wave a hand ~30 cm in front of each sector: zone
    tones (C4–A4) should pan to that side, rise in pitch and repeat faster as
    you move closer.
@@ -107,11 +112,37 @@ Notes:
    to `0` in `Config.h` so the fault cue doesn't mask what you're listening
    to; restore it for full-rig tests.
 
+### If every speaker plays the whole chord
+
+That symptom means the amplifiers fell back to standard I2S decoding instead
+of selecting a TDM slot. The MAX98357A only enters TDM mode when it sees the
+short (1 BCLK) frame-sync pulse **and** `SD_MODE` is at VDD. Check, in order:
+
+1. `SD` on **every** amplifier board is tied to the 5 V rail (5 V on the pin,
+   measured with a multimeter). A board with `SD` at GND is shut down; a board
+   with `SD` floating or pulled down decodes the stream as plain I2S and you
+   hear the whole frame on every speaker.
+2. The `GAIN` strap on each board matches the table in §2 (GND / 5 V /
+   floating / 100 kΩ to 5 V for slots 0…3). Measure it too — a floating
+   `GAIN` on a breakout is normally **slot 2**, not slot 0.
+3. BCLK/LRC/DIN really reach all four boards (a long daisy chain can starve
+   the last one).
+4. Firmware knobs in `Audio_Config.h` if the frame shape is the suspect:
+   - `AUDIO_TDM_TOTAL_SLOTS` — 8 is canonical for the MAX98357A
+     (8 × 16-bit frame = 128 BCLK, which its bit-depth detector expects).
+     Try `4` (64 BCLK) if the part refuses to lock.
+   - `AUDIO_TDM_BIT_SHIFT` — 1 = data starts one BCLK after the sync edge
+     (Philips-style). Try `0` if the output is distorted.
+   - `AUDIO_TDM_WS_WIDTH` — 1 = 1 BCLK sync pulse. Do not change this; the
+     MAX98357A needs the short pulse to detect TDM.
+
 ## 4. Troubleshooting
 
 | Symptom | Likely cause |
 | --- | --- |
 | Sensor reports OFFLINE | wrong mux channel, LPn/XSHUT floating, bus conflict — see `WIRING.md` §7 |
+| Every speaker plays every sound | amplifiers are not in TDM mode — check `SD` at 5 V and the `GAIN` strap (§3) |
+| Both speakers play the same pitch | both amplifiers are on the same TDM slot (identical `GAIN` strap) |
 | All amps play the same slot | `GAIN` strapping identical on all four boards |
 | No amp plays | `SD` not high (shutdown), or BCLK/LRC/DIN swapped on one board |
 | One amp silent, others fine | its `GAIN` strap picks a slot the firmware doesn't send, or `DIN` broken on that board |
