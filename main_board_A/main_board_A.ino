@@ -1,105 +1,66 @@
-#include <Wire.h>
-#include "Multizone_ToF.h"
-#include "Single_Zone_ToF.h"
+#include <Arduino.h>
 
-#define trigPin 2
-#define echoPin 3
-#define trigPin2 5
-#define echoPin2 6
+#include "AudioEngineAdapter.h"
+#include "Audio_Engine.h"
+#include "Config.h"
+#include "Spatial_Nav.h"
+#include "SonificationEngine.h"
 
-unsigned long previousTime = 0;
+// ----------------------------------------------------------------------------
+// Node A - wearable sensing + quadraphonic sonification
+// ----------------------------------------------------------------------------
+// Task layout (single-core ESP32-C6, priority based):
+//   prio 5  AudioTask      fixed-point render -> I2S TDM DMA
+//   prio 3  SonifyTask     100 Hz mapping + voice scheduling
+//   prio 2  SensorTask     50 Hz IMU / ToF / ultrasonic fusion
+// ----------------------------------------------------------------------------
 
-long measureDistance() {
-    long duration, distance;
+static SonificationEngine s_sonification;
+static AudioEngineAdapter s_audioAdapter;
 
-    digitalWrite(trigPin, LOW);
-    delayMicroseconds(2);
-    digitalWrite(trigPin, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(trigPin, LOW);
-
-    duration = pulseIn(echoPin, HIGH);
-    distance = duration / 58;
-
-    return distance;
+static void printBanner() {
+  Serial.println();
+  Serial.println("============================================================");
+  Serial.println(" SpatialAssist / GSE - Node A (wearable)");
+  Serial.printf(" Firmware %d.%d.%d | target ESP32-C6\n", GSE_FW_VERSION_MAJOR,
+                GSE_FW_VERSION_MINOR, GSE_FW_VERSION_PATCH);
+  Serial.println(" 8x8 ToF + 3x single-zone ToF + 2x ultrasonic + IMU");
+  Serial.println(" 4-channel TDM audio (MAX98357A x4)");
+  Serial.println("============================================================");
 }
-
-long measureDistance2() {
-    long duration2, distance2;
-
-    digitalWrite(trigPin2, LOW);
-    delayMicroseconds(2);
-    digitalWrite(trigPin2, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(trigPin2, LOW);
-    duration2 = pulseIn(echoPin2, HIGH);
-    distance2 = duration2 / 58;
-
-    return distance2;
-}
-
-// Direct ESP32 I2C test (no TCA9548A mux).
-// Note: Both VL53L5CX and VL53L1X default to I2C address 0x29.
-// Test one sensor at a time unless one has its I2C address reassigned.
-
-MultizoneToF multizoneSensor;
-SingleZoneToF singleZoneSensor("Single-Zone");
-
-bool multizoneReady = false;
-bool singleZoneReady = false;
 
 void setup() {
-  Serial.begin(9600);
-  while (!Serial && millis() < 3000)
-    ;  // Wait up to 3s for Serial monitor
+  Serial.begin(115200);
+  delay(300);
+  printBanner();
 
-  pinMode(trigPin, OUTPUT);
-  pinMode(echoPin, INPUT);
-  pinMode(trigPin2, OUTPUT);
-  pinMode(echoPin2, INPUT);
+  const bool audioOk = audioInit();
+  if (audioOk) {
+    audioSetMasterVolume(AUDIO_DEFAULT_MASTER_VOLUME);
+    Serial.println("[OK] Audio engine running (32 kHz, 4-ch TDM).");
+  } else {
+    Serial.println("[ERR] Audio engine failed to initialise.");
+  }
 
-  Wire.begin(21, 22);     // ESP32 default I2C pins (SDA = 21, SCL = 22)
-  Wire.setClock(400000);  // 400 kHz Fast-Mode for VL53L5CX
+  const bool spatialOk = spatialInit();
+  if (!spatialOk) {
+    Serial.println("[ERR] Sensor layer failed to initialise.");
+  }
 
-  Serial.println("Initializing direct ToF sensors...");
+  s_sonification.begin(millis());
 
-  multizoneReady = multizoneSensor.init();
-  Serial.println(multizoneReady ? "[OK] VL53L5CX (Multizone) ready." : "[SKIP] VL53L5CX (Multizone) not detected.");
+  if (!spatialStartTask()) {
+    Serial.println("[ERR] Could not start sensor task.");
+  }
+  if (audioOk && !startSonificationTask(s_sonification, s_audioAdapter)) {
+    Serial.println("[ERR] Could not start sonification task.");
+  }
 
-  singleZoneReady = singleZoneSensor.init();
-  Serial.println(singleZoneReady ? "[OK] VL53L1X (Single-Zone) ready." : "[SKIP] VL53L1X (Single-Zone) not detected.");
+  Serial.println("[OK] Node A running.");
 }
 
 void loop() {
-  // Read and print closest valid target from the 8x8 multizone sensor
-  if (multizoneReady) {
-    MultizoneTarget target;
-    if (multizoneSensor.read(target))
-      Serial.printf("[Multizone] %d mm (Row %d, Col %d)\n", target.minDistance_mm, target.row, target.col);
-  }
-
-  // Read and print distance from the single-zone sensor
-  if (singleZoneReady) {
-    uint16_t distance = 0;
-    if (singleZoneSensor.read(distance))
-      Serial.printf("[%s] %d mm\n", singleZoneSensor.getLabel(), distance);
-  }
-
-  unsigned long currentTime = millis();
-
-  if (currentTime - previousTime >= 600) {
-      previousTime = currentTime;
-
-      long distance = measureDistance();
-      long distance2 = measureDistance2();
-
-      Serial.print("Distancia: ");
-      Serial.print(distance);
-      Serial.println(" cm");
-      Serial.print("Distancia2: ");
-      Serial.print(distance2);
-      Serial.println(" cm");
-  }
-
-  delay(30);  // Yield to prevent triggering ESP32 Task Watchdog Timer
+  // All work happens in the three FreeRTOS tasks. Keep loop() idle so it never
+  // competes with real-time audio scheduling.
+  delay(1000);
 }

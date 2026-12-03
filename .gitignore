@@ -1,0 +1,20 @@
+# Build output
+build/
+.pio/
+.vscode/
+*.bin
+*.elf
+*.map
+*.hex
+*.lst
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+*.bak
+
+# Local calibration / credentials
+secrets.h
