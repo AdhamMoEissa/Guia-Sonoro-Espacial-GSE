@@ -1,11 +1,16 @@
 #include "Audio_Engine.h"
-#include "Wavetables.h"
-#include "Voice.h"
-#include "I2S_Output.h"
-#include "Audio_Task.h"
+
+#include <atomic>
 #include <math.h>
 
-// Command types sent from loop() to the audio task via a lock-free ring buffer.
+#include "Audio_Task.h"
+#include "I2S_Output.h"
+#include "Voice.h"
+#include "Wavetables.h"
+
+// ----------------------------------------------------------------------------
+// Command queue (single producer: control tasks / single consumer: audio task)
+// ----------------------------------------------------------------------------
 enum AudioCmdType : uint8_t {
   CMD_PLAY_VOICE = 0,
   CMD_SET_MASTER_VOL,
@@ -13,71 +18,113 @@ enum AudioCmdType : uint8_t {
 };
 
 struct AudioCommand {
-  AudioCmdType type;
-  uint32_t phaseInc;
-  WaveMix mix;
-  uint16_t decayK;
-  int16_t gains[AUDIO_NUM_CHANNELS];
-  int16_t masterGainQ15;
+  AudioCmdType type = CMD_STOP_ALL;
+  VoiceParams voice;
+  int16_t masterGainQ15 = 0;
 };
 
-// Single-producer (loop) / single-consumer (audio task) lock-free ring buffer.
 static AudioCommand s_cmdQueue[AUDIO_CMD_QUEUE_SIZE];
-static volatile uint8_t s_cmdHead = 0;
-static volatile uint8_t s_cmdTail = 0;
+static std::atomic<uint8_t> s_cmdHead{0};
+static std::atomic<uint8_t> s_cmdTail{0};
+static std::atomic<bool> s_audioReady{false};
 
 static Voice s_voices[AUDIO_MAX_VOICES];
 static int32_t s_mixBus[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
-static int16_t s_masterGainQ15 = 13107; // Default ~40% volume
+static int16_t s_masterGainQ15 = 13107;  // Default ~40% volume
 
-// Computes Q15 per-16-sample exponential decay factor for a -60 dB fade over durationMs.
-static uint16_t durationToDecayK(uint16_t durationMs) {
-  if (durationMs < 20) durationMs = 20;
-  float controlSteps = (static_cast<float>(durationMs) * AUDIO_SAMPLE_RATE) / (1000.0f * 16.0f);
-  // ln(0.001) ~= -6.9078 -> decays to -60 dB at durationMs.
-  float k = expf(-6.9078f / controlSteps);
-  int32_t kQ15 = static_cast<int32_t>(k * 32768.0f + 0.5f);
-  if (kQ15 < 1) kQ15 = 1;
-  if (kQ15 > 32760) kQ15 = 32760; // Always guarantee eventual decay to zero
-  return static_cast<uint16_t>(kQ15);
+// Soft-knee limiter LUT: index = |sample| >> 5, value = compressed magnitude.
+static int16_t s_softClipLut[1024];
+
+static AudioMetrics s_metrics;
+
+static void buildSoftClipLut() {
+  const float knee = 0.80f * 32767.0f;
+  for (int i = 0; i < 1024; ++i) {
+    const float x = static_cast<float>(i) * 32.0f;
+    float y;
+    if (x <= knee) {
+      y = x;
+    } else {
+      y = knee + (32767.0f - knee) * (1.0f - expf(-(x - knee) / 2500.0f));
+    }
+    if (y > 32767.0f) y = 32767.0f;
+    s_softClipLut[i] = static_cast<int16_t>(y + 0.5f);
+  }
 }
 
 static bool pushCommand(const AudioCommand& cmd) {
-  uint8_t nextHead = (s_cmdHead + 1) & (AUDIO_CMD_QUEUE_SIZE - 1);
-  if (nextHead == s_cmdTail) {
-    return false; // Queue full; drop command rather than blocking
+  if (!s_audioReady.load(std::memory_order_acquire)) {
+    s_metrics.droppedCommands++;
+    return false;
   }
-  s_cmdQueue[s_cmdHead] = cmd;
-  s_cmdHead = nextHead;
+
+  const uint8_t head = s_cmdHead.load(std::memory_order_relaxed);
+  const uint8_t nextHead = static_cast<uint8_t>((head + 1) & (AUDIO_CMD_QUEUE_SIZE - 1));
+  const uint8_t tail = s_cmdTail.load(std::memory_order_acquire);
+  if (nextHead == tail) {
+    s_metrics.droppedCommands++;
+    return false;  // Queue full; drop rather than block a real-time-ish caller
+  }
+
+  s_cmdQueue[head] = cmd;
+  s_cmdHead.store(nextHead, std::memory_order_release);
+
+  const uint8_t used = static_cast<uint8_t>((nextHead - tail) & (AUDIO_CMD_QUEUE_SIZE - 1));
+  if (used > s_metrics.queueHighWater) s_metrics.queueHighWater = used;
   return true;
 }
 
-// Picks a free voice, or steals the quietest active voice if all are busy.
-static Voice* allocateVoice() {
-  Voice* quietest = &s_voices[0];
+// Picks a free voice, or the lowest-priority quietest voice if all are busy.
+// Returns nullptr when every active voice outranks the incoming command.
+static Voice* allocateVoice(uint8_t priority) {
+  Voice* candidate = nullptr;
   int32_t minLevel = 0x7FFFFFFF;
+  uint8_t minPriority = 0xFF;
 
   for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
     if (!s_voices[i].isActive()) {
       return &s_voices[i];
     }
-    int32_t lvl = s_voices[i].currentLevel();
-    if (lvl < minLevel) {
+    const uint8_t p = s_voices[i].priority();
+    const int32_t lvl = s_voices[i].currentLevel();
+    if (p < minPriority || (p == minPriority && lvl < minLevel)) {
+      candidate = &s_voices[i];
+      minPriority = p;
       minLevel = lvl;
-      quietest = &s_voices[i];
     }
   }
-  return quietest;
+
+  if (candidate != nullptr && priority >= candidate->priority()) {
+    return candidate;
+  }
+  return nullptr;
 }
 
 static void processCommands() {
-  while (s_cmdTail != s_cmdHead) {
-    const AudioCommand& cmd = s_cmdQueue[s_cmdTail];
+  uint8_t tail = s_cmdTail.load(std::memory_order_relaxed);
+  const uint8_t head = s_cmdHead.load(std::memory_order_acquire);
+
+  while (tail != head) {
+    const AudioCommand& cmd = s_cmdQueue[tail];
 
     switch (cmd.type) {
       case CMD_PLAY_VOICE: {
-        Voice* v = allocateVoice();
-        v->trigger(cmd.phaseInc, cmd.mix, cmd.decayK, cmd.gains);
+        Voice* v = allocateVoice(cmd.voice.priority);
+        if (v == nullptr) {
+          s_metrics.rejectedVoices++;
+          break;
+        }
+        if (v->isActive()) {
+          s_metrics.voiceSteals++;
+          v->stop();  // v is the quietest voice, so the click is minimal
+        }
+        v->trigger(cmd.voice.phaseInc,
+                   cmd.voice.mix,
+                   cmd.voice.attackMs,
+                   cmd.voice.decayMs,
+                   cmd.voice.expDecay,
+                   cmd.voice.priority,
+                   cmd.voice.gains);
         break;
       }
       case CMD_SET_MASTER_VOL:
@@ -85,21 +132,33 @@ static void processCommands() {
         break;
       case CMD_STOP_ALL:
         for (int i = 0; i < AUDIO_MAX_VOICES; ++i) {
-          s_voices[i].stop();
+          s_voices[i].release();
         }
         break;
     }
 
-    s_cmdTail = (s_cmdTail + 1) & (AUDIO_CMD_QUEUE_SIZE - 1);
+    tail = static_cast<uint8_t>((tail + 1) & (AUDIO_CMD_QUEUE_SIZE - 1));
+    s_cmdTail.store(tail, std::memory_order_release);
   }
 }
 
 bool audioInit() {
   initWavetables();
+  buildSoftClipLut();
+
   if (!i2sOutputInit()) {
     return false;
   }
-  return startAudioTask();
+  if (!startAudioTask()) {
+    return false;
+  }
+
+  s_audioReady.store(true, std::memory_order_release);
+  return true;
+}
+
+bool audioIsReady() {
+  return s_audioReady.load(std::memory_order_acquire);
 }
 
 void audioSetMasterVolume(uint8_t percent) {
@@ -110,26 +169,37 @@ void audioSetMasterVolume(uint8_t percent) {
   pushCommand(cmd);
 }
 
-void audioPlayTone(float freqHz, WaveMix mix, uint16_t durationMs, int16_t azimuthDeg) {
+bool audioPlayVoice(const VoiceParams& params) {
   AudioCommand cmd = {};
   cmd.type = CMD_PLAY_VOICE;
-  cmd.phaseInc = freqToPhaseInc(freqHz);
-  cmd.mix = mix;
-  cmd.decayK = durationToDecayK(durationMs);
-  azimuthToSpeakerGains(azimuthDeg, cmd.gains);
-  pushCommand(cmd);
+  cmd.voice = params;
+  return pushCommand(cmd);
 }
 
-void audioPlayOnSpeaker(float freqHz, WaveMix mix, uint16_t durationMs, SpeakerId speaker) {
-  AudioCommand cmd = {};
-  cmd.type = CMD_PLAY_VOICE;
-  cmd.phaseInc = freqToPhaseInc(freqHz);
-  cmd.mix = mix;
-  cmd.decayK = durationToDecayK(durationMs);
-  if (speaker < AUDIO_NUM_CHANNELS) {
-    cmd.gains[speaker] = 32767;
-  }
-  pushCommand(cmd);
+bool audioPlayTone(float freqHz, WaveMix mix, uint16_t durationMs, int16_t azimuthDeg) {
+  VoiceParams p = {};
+  p.phaseInc = freqToPhaseInc(freqHz);
+  p.mix = mix;
+  p.attackMs = 2;
+  p.decayMs = durationMs;
+  p.expDecay = true;
+  p.priority = 1;
+  azimuthToSpeakerGains(azimuthDeg, p.gains);
+  return audioPlayVoice(p);
+}
+
+bool audioPlayOnSpeaker(float freqHz, WaveMix mix, uint16_t durationMs, SpeakerId speaker) {
+  if (speaker >= AUDIO_NUM_CHANNELS) return false;
+
+  VoiceParams p = {};
+  p.phaseInc = freqToPhaseInc(freqHz);
+  p.mix = mix;
+  p.attackMs = 2;
+  p.decayMs = durationMs;
+  p.expDecay = true;
+  p.priority = 1;
+  p.gains[speaker] = 32767;
+  return audioPlayVoice(p);
 }
 
 void audioStopAll() {
@@ -146,18 +216,54 @@ void audioRenderBlock(int16_t* outInterleaved, int frames) {
     s_mixBus[i] = 0;
   }
 
+  uint8_t active = 0;
   for (int v = 0; v < AUDIO_MAX_VOICES; ++v) {
     if (s_voices[v].isActive()) {
       s_voices[v].render(s_mixBus, frames);
+      if (s_voices[v].isActive()) active++;
     }
   }
+  s_metrics.activeVoices = active;
 
-  // Apply master volume and hard-clamp to int16_t range.
+  // Apply master volume, then a soft-knee limiter instead of hard clipping.
   const int32_t master = s_masterGainQ15;
   for (int i = 0; i < totalSamples; ++i) {
     int32_t s = (s_mixBus[i] * master) >> 15;
-    if (s > 32767)       s = 32767;
+
+#if AUDIO_ENABLE_SOFT_CLIP
+    const int32_t magnitude = (s < 0) ? -s : s;
+    const int32_t idx = (magnitude > 32767) ? 1023 : (magnitude >> 5);
+    const int16_t limited = s_softClipLut[idx];
+    outInterleaved[i] = (s < 0) ? static_cast<int16_t>(-limited) : limited;
+#else
+    if (s > 32767) s = 32767;
     else if (s < -32768) s = -32768;
     outInterleaved[i] = static_cast<int16_t>(s);
+#endif
   }
+
+  s_metrics.renderedBlocks++;
+}
+
+void audioMetricsSetLoad(uint32_t avgPermille, uint32_t peakPermille) {
+  s_metrics.cpuLoadPermille = avgPermille;
+  s_metrics.peakLoadPermille = peakPermille;
+}
+
+void audioMetricsNoteI2sError() {
+  s_metrics.i2sWriteErrors++;
+}
+
+AudioMetrics audioGetMetrics() {
+  AudioMetrics out;
+  out.renderedBlocks = s_metrics.renderedBlocks;
+  out.droppedCommands = s_metrics.droppedCommands;
+  out.voiceSteals = s_metrics.voiceSteals;
+  out.rejectedVoices = s_metrics.rejectedVoices;
+  out.i2sWriteErrors = s_metrics.i2sWriteErrors;
+  out.cpuLoadPermille = s_metrics.cpuLoadPermille;
+  out.peakLoadPermille = s_metrics.peakLoadPermille;
+  out.activeVoices = s_metrics.activeVoices;
+  out.queueHighWater = s_metrics.queueHighWater;
+  return out;
 }

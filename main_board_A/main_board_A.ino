@@ -1,32 +1,66 @@
+#include <Arduino.h>
+
+#include "AudioEngineAdapter.h"
 #include "Audio_Engine.h"
+#include "Config.h"
+#include "Spatial_Nav.h"
+#include "SonificationEngine.h"
+
+// ----------------------------------------------------------------------------
+// Node A - wearable sensing + quadraphonic sonification
+// ----------------------------------------------------------------------------
+// Task layout (single-core ESP32-C6, priority based):
+//   prio 5  AudioTask      fixed-point render -> I2S TDM DMA
+//   prio 3  SonifyTask     100 Hz mapping + voice scheduling
+//   prio 2  SensorTask     50 Hz IMU / ToF / ultrasonic fusion
+// ----------------------------------------------------------------------------
+
+static SonificationEngine s_sonification;
+static AudioEngineAdapter s_audioAdapter;
+
+static void printBanner() {
+  Serial.println();
+  Serial.println("============================================================");
+  Serial.println(" SpatialAssist / GSE - Node A (wearable)");
+  Serial.printf(" Firmware %d.%d.%d | target ESP32-C6\n", GSE_FW_VERSION_MAJOR,
+                GSE_FW_VERSION_MINOR, GSE_FW_VERSION_PATCH);
+  Serial.println(" 8x8 ToF + 3x single-zone ToF + 2x ultrasonic + IMU");
+  Serial.println(" 4-channel TDM audio (MAX98357A x4)");
+  Serial.println("============================================================");
+}
 
 void setup() {
   Serial.begin(115200);
-  while (!Serial && millis() < 2000);
+  delay(300);
+  printBanner();
 
-  if (!audioInit()) {
-    Serial.println("[ERR] Audio engine failed to initialize.");
-    return;
+  const bool audioOk = audioInit();
+  if (audioOk) {
+    audioSetMasterVolume(AUDIO_DEFAULT_MASTER_VOLUME);
+    Serial.println("[OK] Audio engine running (32 kHz, 4-ch TDM).");
+  } else {
+    Serial.println("[ERR] Audio engine failed to initialise.");
   }
-  audioSetMasterVolume(40);
-  Serial.println("[OK] Audio engine running (32 kHz, 4-ch TDM).");
+
+  const bool spatialOk = spatialInit();
+  if (!spatialOk) {
+    Serial.println("[ERR] Sensor layer failed to initialise.");
+  }
+
+  s_sonification.begin(millis());
+
+  if (!spatialStartTask()) {
+    Serial.println("[ERR] Could not start sensor task.");
+  }
+  if (audioOk && !startSonificationTask(s_sonification, s_audioAdapter)) {
+    Serial.println("[ERR] Could not start sonification task.");
+  }
+
+  Serial.println("[OK] Node A running.");
 }
 
 void loop() {
-  // 1. Test each speaker individually with different waveforms (FL -> FR -> RL -> RR).
-  audioPlayOnSpeaker(261.6f, WAVE_SINE,   400, SPEAKER_FL);
-  delay(500);
-  audioPlayOnSpeaker(329.6f, WAVE_SAW,    400, SPEAKER_FR);
-  delay(500);
-  audioPlayOnSpeaker(392.0f, WAVE_SQUARE, 400, SPEAKER_RL);
-  delay(500);
-  audioPlayOnSpeaker(523.3f, WAVE_SINE,   400, SPEAKER_RR);
-  delay(600);
-
-  // 2. Play a 4-voice polyphonic chord panned around all 4 virtual directions.
-  audioPlayTone(261.6f, WAVE_SINE,      800,   0); // Front
-  audioPlayTone(329.6f, WAVE_SAW,       800,  90); // Right
-  audioPlayTone(392.0f, WAVE_SQUARE,    800, 180); // Rear
-  audioPlayTone(523.3f, WAVE_PLUCK_MIX, 800, 270); // Left
-  delay(1200);
+  // All work happens in the three FreeRTOS tasks. Keep loop() idle so it never
+  // competes with real-time audio scheduling.
+  delay(1000);
 }

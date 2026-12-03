@@ -13,6 +13,11 @@ static int16_t s_sawTables[WAVETABLE_OCTAVES][WAVETABLE_SIZE];
 static int16_t s_squareTables[WAVETABLE_OCTAVES][WAVETABLE_SIZE];
 static uint32_t s_octaveMaxInc[WAVETABLE_OCTAVES];
 
+// Decay multipliers for 0..2000 ms, built at boot so the audio task never
+// calls expf() while rendering.
+static constexpr uint16_t kDecayTableMaxMs = 2000;
+static uint16_t s_decayKTable[kDecayTableMaxMs + 1];
+
 // Normalizes a float buffer to +-TABLE_PEAK and stores it as int16_t.
 static void storeNormalized(const float* src, int16_t* dst) {
   float maxAbs = 0.0f;
@@ -26,7 +31,24 @@ static void storeNormalized(const float* src, int16_t* dst) {
   }
 }
 
+static uint16_t computeDecayK(uint16_t durationMs) {
+  if (durationMs < 20) durationMs = 20;
+  const float controlSteps =
+      (static_cast<float>(durationMs) * AUDIO_SAMPLE_RATE) / (1000.0f * 16.0f);
+  // ln(0.001) ~= -6.9078 -> -60 dB after durationMs.
+  const float k = expf(-6.9078f / controlSteps);
+  int32_t kQ15 = static_cast<int32_t>(k * 32768.0f + 0.5f);
+  if (kQ15 < 1) kQ15 = 1;
+  if (kQ15 > 32760) kQ15 = 32760;  // guarantee eventual decay to zero
+  return static_cast<uint16_t>(kQ15);
+}
+
 void initWavetables() {
+  // 0. Decay lookup table.
+  for (uint16_t ms = 0; ms <= kDecayTableMaxMs; ++ms) {
+    s_decayKTable[ms] = computeDecayK(ms);
+  }
+
   // 1. Pure sine table.
   for (int i = 0; i < WAVETABLE_SIZE; ++i) {
     float angle = (2.0f * static_cast<float>(M_PI) * i) / WAVETABLE_SIZE;
@@ -92,6 +114,11 @@ const int16_t* getSawTable(uint32_t phaseInc) {
 
 const int16_t* getSquareTable(uint32_t phaseInc) {
   return s_squareTables[selectOctave(phaseInc)];
+}
+
+uint16_t decayKForMs(uint16_t durationMs) {
+  if (durationMs > kDecayTableMaxMs) durationMs = kDecayTableMaxMs;
+  return s_decayKTable[durationMs];
 }
 
 uint32_t freqToPhaseInc(float freqHz) {

@@ -1,69 +1,302 @@
 #include "Spatial_Nav.h"
+
+#include <Arduino.h>
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
-// I2C Multiplexer Channel Assignments
-#define MUX_CH_FRONT_MZ 0
-#define MUX_CH_FL_SZ 1
-#define MUX_CH_FR_SZ 2
-#define MUX_CH_REAR_SZ 3
+#include "ImuProcessor.h"
+#include "Multizone_ToF.h"
+#include "SectorManager.h"
+#include "Single_Zone_ToF.h"
+#include "Ultrasonic.h"
 
-// File-scoped sensor instances (hidden from main.ino)
-static MultizoneToF frontSensor(MUX_CH_FRONT_MZ);
-static SingleZoneToF leftSensor(MUX_CH_FL_SZ, "Front-Left");
-static SingleZoneToF rightSensor(MUX_CH_FR_SZ, "Front-Right");
-static SingleZoneToF rearSensor(MUX_CH_REAR_SZ, "Rear");
+// ----------------------------------------------------------------------------
+// Hardware instances
+// ----------------------------------------------------------------------------
+static MultizoneToF s_front(MUX_CH_FRONT);
+static SingleZoneToF s_frontLeft(MUX_CH_FL, "Front-Left");
+static SingleZoneToF s_frontRight(MUX_CH_FR, "Front-Right");
+static SingleZoneToF s_rear(MUX_CH_REAR, "Rear");
 
-void initSpatialSensors() {
-  Wire.begin(21, 22);     // ESP32 default I2C pins (SDA = 21, SCL = 22)
-  Wire.setClock(400000);  // 400 kHz Fast-Mode required for VL53L5CX throughput
+static Ultrasonic s_leftUltrasonic(PIN_US_LEFT_TRIG, PIN_US_LEFT_ECHO);
+static Ultrasonic s_rightUltrasonic(PIN_US_RIGHT_TRIG, PIN_US_RIGHT_ECHO);
 
-  Serial.println("=======================================");
-  Serial.println(" Wearable Spatial Array Initialization ");
-  Serial.println("=======================================");
+static ImuProcessor s_imu;
+static SectorManager s_fusion;
 
-  Serial.println("Flashing firmware to VL53L5CX (Ch 0)...");
-  if (!frontSensor.begin()) {
-    Serial.println("[FAIL] Front Multizone VL53L5CX not responding!");
-  } else {
-    Serial.println("[OK] Front Multizone VL53L5CX ready.");
+// ----------------------------------------------------------------------------
+// Runtime state
+// ----------------------------------------------------------------------------
+struct InitState {
+  bool online = false;
+  uint32_t lastAttemptMs = 0;
+};
+
+static InitState s_frontInit;
+static InitState s_flInit;
+static InitState s_frInit;
+static InitState s_rearInit;
+static InitState s_imuInit;
+
+static SemaphoreHandle_t s_snapshotMutex = nullptr;
+static SpatialSnapshot s_snapshot;
+static volatile bool s_snapshotReady = false;
+static volatile bool s_taskStarted = false;
+
+static uint32_t s_lastMuxRecoveryMs = 0;
+static uint16_t s_lastObservedFaults = 0;
+
+// ----------------------------------------------------------------------------
+// Helpers
+// ----------------------------------------------------------------------------
+static bool tryInitFront(uint32_t now) {
+  if (s_frontInit.online) return true;
+  if (now - s_frontInit.lastAttemptMs < SENSOR_RETRY_MS) return false;
+  s_frontInit.lastAttemptMs = now;
+
+  Serial.println("[ToF] initialising front VL53L5CX (8x8)...");
+  if (!s_front.init()) {
+    Serial.println("[ToF] front VL53L5CX FAILED");
+    return false;
   }
+  s_frontInit.online = true;
+  s_fusion.setOnline(SectorId::FRONT, true);
+  Serial.println("[ToF] front VL53L5CX ready");
+  return true;
+}
 
-  // Initialize each single-zone sensor
-  SingleZoneToF* singleZoneList[] = { &leftSensor, &rightSensor, &rearSensor };
-  for (SingleZoneToF* s : singleZoneList) {
-    if (!s->begin()) {
-      Serial.printf("[FAIL] %s VL53L1X failed initialization!\n", s->getLabel());
-    } else {
-      Serial.printf("[OK] %s VL53L1X ready.\n", s->getLabel());
+static bool tryInitSingle(InitState& state, SingleZoneToF& sensor, SectorId id, uint32_t now) {
+  if (state.online) return true;
+  if (now - state.lastAttemptMs < SENSOR_RETRY_MS) return false;
+  state.lastAttemptMs = now;
+
+  Serial.printf("[ToF] initialising %s VL53L1X...\n", sensor.getLabel());
+  if (!sensor.init()) {
+    Serial.printf("[ToF] %s VL53L1X FAILED\n", sensor.getLabel());
+    return false;
+  }
+  state.online = true;
+  s_fusion.setOnline(id, true);
+  Serial.printf("[ToF] %s VL53L1X ready\n", sensor.getLabel());
+  return true;
+}
+
+static void tryInitImu(uint32_t now) {
+  if (!IMU_ENABLED || s_imuInit.online) return;
+  if (now - s_imuInit.lastAttemptMs < SENSOR_RETRY_MS) return;
+  s_imuInit.lastAttemptMs = now;
+
+  Serial.println("[IMU] initialising MPU-6050...");
+  if (!s_imu.begin(Wire, IMU_I2C_ADDR)) {
+    Serial.println("[IMU] MPU-6050 FAILED (tilt compensation disabled)");
+    return;
+  }
+  s_imuInit.online = true;
+  s_fusion.setImu(s_imu.state());
+  Serial.println("[IMU] MPU-6050 ready");
+}
+
+static void maybeRecoverBus(uint32_t now, uint16_t observedFaults) {
+  const bool hwFlag = !s_front.lastBusOk() || !s_frontLeft.lastBusOk() ||
+                      !s_frontRight.lastBusOk() || !s_rear.lastBusOk();
+  if (!hwFlag && observedFaults == s_lastObservedFaults) return;
+  if (now - s_lastMuxRecoveryMs < MUX_RECOVERY_INTERVAL_MS) return;
+
+  s_lastMuxRecoveryMs = now;
+  s_lastObservedFaults = observedFaults;
+  s_fusion.noteBusFault();
+  Serial.println("[I2C] attempting bus recovery");
+  i2cBusRecover(PIN_I2C_SDA, PIN_I2C_SCL, I2C_CLOCK_HZ);
+}
+
+// ----------------------------------------------------------------------------
+// Sensor task
+// ----------------------------------------------------------------------------
+static void sensorTaskLoop(void* /*param*/) {
+  TickType_t lastWake = xTaskGetTickCount();
+  uint32_t cycle = 0;
+
+  for (;;) {
+    const uint32_t now = millis();
+
+    // --- IMU at 50 Hz -------------------------------------------------------
+    if (IMU_ENABLED) {
+      tryInitImu(now);
+      if (s_imu.online()) {
+        if (s_imu.update()) {
+          s_fusion.setImu(s_imu.state());
+        } else {
+          ImuState stale = s_imu.state();
+          stale.valid = false;
+          s_fusion.setImu(stale);
+        }
+      }
     }
+
+    // --- Retry failed optical sensors at a bounded rate ---------------------
+    tryInitFront(now);
+    tryInitSingle(s_flInit, s_frontLeft, SectorId::FRONT_LEFT, now);
+    tryInitSingle(s_frInit, s_frontRight, SectorId::FRONT_RIGHT, now);
+    tryInitSingle(s_rearInit, s_rear, SectorId::REAR, now);
+
+    // --- Front 8x8 grid (up to 15 Hz) ---------------------------------------
+    if (s_frontInit.online) {
+      GridReading grid;
+      if (s_front.readGrid(grid)) {
+        s_fusion.updateFrontGrid(grid, now);
+      }
+    }
+
+    // --- Single-zone ToF sensors -------------------------------------------
+    uint16_t distance = 0;
+
+    if (s_flInit.online) {
+      const SingleZoneResult r = s_frontLeft.read(distance);
+      if (r != SingleZoneResult::NO_DATA) {
+        s_fusion.updateSingle(SectorId::FRONT_LEFT, true, r == SingleZoneResult::VALID, distance,
+                              now);
+      }
+    }
+    if (s_frInit.online) {
+      const SingleZoneResult r = s_frontRight.read(distance);
+      if (r != SingleZoneResult::NO_DATA) {
+        s_fusion.updateSingle(SectorId::FRONT_RIGHT, true, r == SingleZoneResult::VALID, distance,
+                              now);
+      }
+    }
+    if (s_rearInit.online) {
+      const SingleZoneResult r = s_rear.read(distance);
+      if (r != SingleZoneResult::NO_DATA) {
+        s_fusion.updateSingle(SectorId::REAR, true, r == SingleZoneResult::VALID, distance, now);
+      }
+    }
+
+    // --- Ultrasonic flanks (slower rate) ------------------------------------
+    if ((cycle % US_READ_EVERY_N_CYCLES) == 0) {
+      bool echo = s_leftUltrasonic.read(distance);
+      s_fusion.updateSingle(SectorId::LEFT, true, echo, echo ? distance : US_MAX_RANGE_MM, now);
+
+      echo = s_rightUltrasonic.read(distance);
+      s_fusion.updateSingle(SectorId::RIGHT, true, echo, echo ? distance : US_MAX_RANGE_MM, now);
+    }
+
+    s_fusion.updateHealth(now);
+
+    const uint16_t observedFaults =
+        static_cast<uint16_t>(s_front.faultCount() + s_frontLeft.faultCount() +
+                              s_frontRight.faultCount() + s_rear.faultCount());
+    maybeRecoverBus(now, observedFaults);
+
+    // --- Publish snapshot ---------------------------------------------------
+    SpatialSnapshot next;
+    s_fusion.buildSnapshot(next, now);
+
+    if (xSemaphoreTake(s_snapshotMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+      s_snapshot = next;
+      s_snapshotReady = true;
+      xSemaphoreGive(s_snapshotMutex);
+    }
+
+    ++cycle;
+    vTaskDelayUntil(&lastWake, pdMS_TO_TICKS(SENSOR_LOOP_PERIOD_MS));
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Public API
+// ----------------------------------------------------------------------------
+bool spatialInit() {
+  if (s_snapshotMutex != nullptr) return true;
+
+  s_snapshotMutex = xSemaphoreCreateMutex();
+  if (s_snapshotMutex == nullptr) {
+    Serial.println("[ERR] could not create snapshot mutex");
+    return false;
   }
 
-  Serial.println("\nAll optical distance buses initialized.\n");
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.setClock(I2C_CLOCK_HZ);
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+
+  s_fusion.begin();
+  s_leftUltrasonic.begin();
+  s_rightUltrasonic.begin();
+
+  const uint32_t now = millis();
+  s_frontInit.lastAttemptMs = now - SENSOR_RETRY_MS;
+  s_flInit.lastAttemptMs = now - SENSOR_RETRY_MS;
+  s_frInit.lastAttemptMs = now - SENSOR_RETRY_MS;
+  s_rearInit.lastAttemptMs = now - SENSOR_RETRY_MS;
+  s_imuInit.lastAttemptMs = now - SENSOR_RETRY_MS;
+
+  tryInitFront(now);
+  tryInitSingle(s_flInit, s_frontLeft, SectorId::FRONT_LEFT, now);
+  tryInitSingle(s_frInit, s_frontRight, SectorId::FRONT_RIGHT, now);
+  tryInitSingle(s_rearInit, s_rear, SectorId::REAR, now);
+  tryInitImu(now);
+
+  // Ultrasonic sensors have no ID register; presence cannot be proven.
+  s_fusion.setOnline(SectorId::LEFT, true);
+  s_fusion.setOnline(SectorId::RIGHT, true);
+
+  s_fusion.updateHealth(now);
+  SpatialSnapshot initial;
+  s_fusion.buildSnapshot(initial, now);
+  s_snapshot = initial;
+
+  Serial.println("[Spatial] sensor layer initialised");
+  return true;
 }
 
-SpatialData readSpatialSensors() {
-  SpatialData data = {};  // Zero-initialize all fields and validity flags
+bool spatialStartTask() {
+  if (s_taskStarted) return true;
+  if (s_snapshotMutex == nullptr) return false;
 
-  data.frontLeftValid = leftSensor.read(data.frontLeft_mm);
-  data.frontRightValid = rightSensor.read(data.frontRight_mm);
-  data.rearValid = rearSensor.read(data.rear_mm);
-  frontSensor.read(data.front);
-
-  return data;
+  BaseType_t ok = xTaskCreate(sensorTaskLoop,
+                              "SensorTask",
+                              SENSOR_TASK_STACK_BYTES,
+                              nullptr,
+                              SENSOR_TASK_PRIORITY,
+                              nullptr);
+  s_taskStarted = (ok == pdPASS);
+  return s_taskStarted;
 }
 
-void printSpatialDebug(const SpatialData& data) {
-  if (data.frontLeftValid)
-    Serial.printf("[FL]: %4d mm | ", data.frontLeft_mm);
-  
-  if (data.frontRightValid)
-    Serial.printf("[FR]: %4d mm | ", data.frontRight_mm);
-  
-  if (data.rearValid)
-    Serial.printf("[REAR]: %4d mm | ", data.rear_mm);
-  
-  if (data.front.detected)
-    Serial.printf("[FRONT MATRIX]: %4d mm at (Row %d, Col %d)", data.front.minDistance_mm, data.front.row, data.front.col);
+bool spatialGetSnapshot(SpatialSnapshot& out, uint32_t timeoutMs) {
+  if (s_snapshotMutex == nullptr) return false;
+  if (xSemaphoreTake(s_snapshotMutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
+  out = s_snapshot;
+  const bool ready = s_snapshotReady;
+  xSemaphoreGive(s_snapshotMutex);
+  return ready;
+}
 
-  Serial.println();
+bool spatialReady() {
+  return s_snapshotReady;
+}
+
+void spatialPrintStatus(const SpatialSnapshot& snapshot) {
+  static const char* names[kSectorCount] = {"FRONT", "F-L", "F-R", "LEFT", "RIGHT", "REAR"};
+
+  Serial.printf("[Spatial] t=%lu online=0x%02X valid=0x%02X stale=0x%02X degraded=%d\n",
+                static_cast<unsigned long>(snapshot.timestampMs), snapshot.onlineMask,
+                snapshot.validMask, snapshot.staleMask, snapshot.degraded ? 1 : 0);
+
+  for (uint8_t i = 0; i < kSectorCount; ++i) {
+    const SectorState& s = snapshot.sectors[i];
+    if (!s.online) {
+      Serial.printf("  %-5s OFFLINE\n", names[i]);
+      continue;
+    }
+    Serial.printf("  %-5s %4u mm zone=%u az=%4d hazard=%d stale=%d\n", names[i],
+                  static_cast<unsigned>(s.filteredDistMm), s.zone, s.targetAzimuthDeg,
+                  s.isHeadHazard ? 1 : 0, s.stale ? 1 : 0);
+  }
+
+  Serial.printf("  IMU pose p=%.1f r=%.1f yaw=%.1f motion=%u var=%.3f %s\n",
+                snapshot.imu.pitchDeg, snapshot.imu.rollDeg, snapshot.imu.yawRateDegPerSec,
+                static_cast<unsigned>(snapshot.imu.motion), snapshot.imu.accelVariance,
+                snapshot.imuOnline ? "" : "(OFFLINE)");
 }

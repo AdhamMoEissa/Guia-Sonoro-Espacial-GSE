@@ -1,28 +1,27 @@
 #ifndef SPATIAL_NAV_H
 #define SPATIAL_NAV_H
 
-#include <Arduino.h>
-#include "Multizone_ToF.h"
-#include "Single_Zone_ToF.h"
+// Public facade for the sensing layer. Owns the I2C bus, the sensor drivers,
+// the fusion stage and the 50 Hz sensor FreeRTOS task.
 
-// Unified snapshot of all optical sensors (ready for FreeRTOS queue transfer)
-struct SpatialData {
-  MultizoneTarget front;
-  uint16_t frontLeft_mm;
-  uint16_t frontRight_mm;
-  uint16_t rear_mm;
-  bool frontLeftValid;
-  bool frontRightValid;
-  bool rearValid;
-};
+#include <stdint.h>
 
-// Initializes I2C and all spatial ToF sensors.
-void initSpatialSensors();
+#include "Config.h"
+#include "SpatialTypes.h"
 
-// Polls all sensors and returns the latest spatial snapshot.
-SpatialData readSpatialSensors();
+// Initialises Wire, the multiplexer channels, IMU and ultrasonic pins.
+// Returns false only for a hard local failure (mutex/task setup).
+bool spatialInit();
 
-// Prints valid sensor readings to Serial.
-void printSpatialDebug(const SpatialData &data);
+// Starts the sensor task (priority 2).
+bool spatialStartTask();
 
-#endif // SPATIAL_NAV_H
+// Copies the latest fused snapshot. Returns false if no snapshot exists yet.
+bool spatialGetSnapshot(SpatialSnapshot& out, uint32_t timeoutMs = 5);
+
+bool spatialReady();
+
+// Human-readable status line, safe to call from a low-priority task.
+void spatialPrintStatus(const SpatialSnapshot& snapshot);
+
+#endif  // SPATIAL_NAV_H

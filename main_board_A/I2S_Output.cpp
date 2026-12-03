@@ -1,9 +1,11 @@
 #include "I2S_Output.h"
 #include "Audio_Config.h"
 
+#include <Arduino.h>
 #include <driver/gpio.h>
 #include <driver/i2s_tdm.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 static i2s_chan_handle_t s_txHandle = nullptr;
 
@@ -63,5 +65,20 @@ bool i2sOutputWrite(const int16_t* samples, size_t numBytes) {
     return false;
   }
   size_t bytesWritten = 0;
-  return i2s_channel_write(s_txHandle, samples, numBytes, &bytesWritten, portMAX_DELAY) == ESP_OK;
+  const esp_err_t err = i2s_channel_write(s_txHandle,
+                                          samples,
+                                          numBytes,
+                                          &bytesWritten,
+                                          pdMS_TO_TICKS(AUDIO_I2S_WRITE_TIMEOUT_MS));
+  return err == ESP_OK && bytesWritten == numBytes;
+}
+
+bool i2sOutputReinit() {
+  if (s_txHandle != nullptr) {
+    i2s_channel_disable(s_txHandle);
+    i2s_del_channel(s_txHandle);
+    s_txHandle = nullptr;
+  }
+  vTaskDelay(pdMS_TO_TICKS(5));
+  return i2sOutputInit();
 }
