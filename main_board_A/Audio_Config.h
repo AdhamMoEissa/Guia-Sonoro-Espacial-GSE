@@ -15,23 +15,25 @@
 #define AUDIO_BLOCK_FRAMES 128
 #define AUDIO_DMA_BUF_COUNT 6
 
-// 4 active speaker channels packed inside a TDM frame.
-// The MAX98357A expects the canonical 8-slot x 16-bit TDM frame (128 BCLK per
-// frame) so that its bit-depth detector locks on; slots 4..7 carry zeros.
+// 4 logical audio channels (FL, FR, RL, RR) mapped onto a TDM frame.
+//
+// The MAX98357A always works with an 8-slot frame: 128 BCLK in 16-bit mode,
+// 256 BCLK in 32-bit mode (datasheet: "there must be 128 (16-bit mode) or 256
+// (32-bit mode) BCLK cycles per frame"). It selects one of those 8 slots with
+// the SD_MODE/GAIN straps, so the frame must always contain 8 slots.
+//
+// Therefore the frame carries all 8 slots and only the first 4 hold audio:
+//   slot 0 = FL, slot 1 = FR, slot 2 = RL, slot 3 = RR, slots 4..7 = zero.
+// The audio task pads the mix out to the full slot count before writing.
+//
+// Keeping the slot count and the DMA buffer size in sync (8 slots = 8 samples
+// per frame) is what makes the TDM slot mapping deterministic; if the buffer
+// holds fewer samples than the frame has slots, the hardware consumes them at
+// the wrong rate and every slot ends up carrying a rotating mix of channels.
 #define AUDIO_NUM_CHANNELS 4
 #define AUDIO_TDM_TOTAL_SLOTS 8
 #define AUDIO_TDM_WS_WIDTH 1  // 1 BCLK sync pulse -> MAX98357A detects TDM mode
 #define AUDIO_TDM_BIT_SHIFT 1  // data starts one BCLK after the sync edge
-
-// TDM slot mask: which slots carry audio. Only these four slots are fed with
-// data; the remaining slots are clocked out as zeros.
-//
-// Note on skip_mask: the C6 register docs say the skip bit must be cleared
-// "when all the data stored in the DMA TX buffer is for enabled channels",
-// which is exactly our layout (4 samples per frame = FL, FR, RL, RR). Do NOT
-// set it: the DMA buffer is sized from the active slot count.
-#define AUDIO_TDM_SLOT_MASK                                                            \
-  (I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3)
 
 // Polyphony, command queue and envelope limits.
 #define AUDIO_MAX_VOICES 8

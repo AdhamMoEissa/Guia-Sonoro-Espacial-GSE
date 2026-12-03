@@ -23,11 +23,19 @@ bool i2sOutputInit() {
     return false;
   }
 
-  // Active slots 0..3 for FL, FR, RL, RR inside the 8-slot (128-BCLK) TDM frame.
-  // The DMA buffer holds one sample per active slot (FL, FR, RL, RR); the C6
-  // TDM block maps them onto the enabled slots and clocks zeros into 4..7.
-  i2s_tdm_slot_mask_t activeSlots =
-      static_cast<i2s_tdm_slot_mask_t>(AUDIO_TDM_SLOT_MASK);
+  // All 8 slots of the TDM frame are enabled. The MAX98357A always works with
+  // an 8-slot frame (128 BCLK in 16-bit mode) and selects its slot with the
+  // SD_MODE/GAIN straps, so the frame must contain all 8 slots. Channels
+  // FL/FR/RL/RR occupy slots 0..3; slots 4..7 carry zeros.
+  //
+  // Enabling every slot also keeps the DMA buffer size (samples per frame) in
+  // sync with the frame the hardware clocks out. With fewer samples in the
+  // buffer than the frame has slots, the samples are consumed at the wrong
+  // rate and each slot ends up carrying a rotating mix of all channels -
+  // which sounds like "every speaker plays every sound".
+  i2s_tdm_slot_mask_t activeSlots = static_cast<i2s_tdm_slot_mask_t>(
+      I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3 |
+      I2S_TDM_SLOT4 | I2S_TDM_SLOT5 | I2S_TDM_SLOT6 | I2S_TDM_SLOT7);
 
   i2s_tdm_config_t tdmCfg = {};
   tdmCfg.clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
@@ -39,7 +47,7 @@ bool i2sOutputInit() {
   tdmCfg.slot_cfg.ws_width = AUDIO_TDM_WS_WIDTH;
   tdmCfg.slot_cfg.bit_shift = AUDIO_TDM_BIT_SHIFT;
   tdmCfg.slot_cfg.total_slot = AUDIO_TDM_TOTAL_SLOTS;  // 8 slots -> 128 BCLKs/frame
-  tdmCfg.slot_cfg.skip_mask = false;  // buffer holds enabled-channel data only
+  tdmCfg.slot_cfg.skip_mask = false;  // buffer holds one sample per slot
 
   tdmCfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   tdmCfg.gpio_cfg.bclk = static_cast<gpio_num_t>(AUDIO_PIN_BCLK);

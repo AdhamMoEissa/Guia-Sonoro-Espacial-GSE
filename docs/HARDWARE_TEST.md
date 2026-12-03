@@ -42,7 +42,18 @@ On generic MAX98357A clones, `BCLK` is sometimes labeled `RCLK`.
 > support explicitly. Each amplifier is strapped (below) to listen to exactly
 > one slot, so four MAX98357A share one 3-wire bus.
 
-## 2. TDM slot strapping per amplifier
+## 2. TDM frame layout and slot strapping
+
+The MAX98357A always works with an **8-slot** frame: the datasheet states
+*"there must be 128 (16-bit mode) or 256 (32-bit mode) BCLK cycles per frame"*
+and the part picks one of those 8 slots with its `SD_MODE`/`GAIN` straps. So the
+firmware always clocks out 8 slots of 16 bit at 32 kHz (BCLK = 4.096 MHz):
+
+```
+frame:  | sync |  slot0 |  slot1 |  slot2 |  slot3 |  slot4..7 |
+        | 1BCLK|  FL    |  FR    |  RL    |  RR    |  zeros   |
+        |<------------ 128 BCLK total ----------------------->|
+```
 
 In TDM mode the MAX98357A gain is fixed at 12 dB and the `GAIN` pin is
 repurposed for slot selection (datasheet Table 7, with `SD_MODE = VDD`):
@@ -128,13 +139,18 @@ short (1 BCLK) frame-sync pulse **and** `SD_MODE` is at VDD. Check, in order:
 3. BCLK/LRC/DIN really reach all four boards (a long daisy chain can starve
    the last one).
 4. Firmware knobs in `Audio_Config.h` if the frame shape is the suspect:
-   - `AUDIO_TDM_TOTAL_SLOTS` — 8 is canonical for the MAX98357A
-     (8 × 16-bit frame = 128 BCLK, which its bit-depth detector expects).
-     Try `4` (64 BCLK) if the part refuses to lock.
+   - `AUDIO_TDM_TOTAL_SLOTS` — **keep at 8.** The MAX98357A only recognises a
+     128 BCLK (16-bit) or 256 BCLK (32-bit) frame, so a 4-slot frame makes the
+     part fall back to I2S decoding.
    - `AUDIO_TDM_BIT_SHIFT` — 1 = data starts one BCLK after the sync edge
      (Philips-style). Try `0` if the output is distorted.
    - `AUDIO_TDM_WS_WIDTH` — 1 = 1 BCLK sync pulse. Do not change this; the
      MAX98357A needs the short pulse to detect TDM.
+   - The number of samples the DMA buffer holds per frame must equal the slot
+     count. `Audio_Task.cpp` pads the 4-channel mix out to 8 samples per frame
+     for exactly this reason; if the buffer is shorter than the frame, the
+     samples are consumed at the wrong rate and every slot carries a rotating
+     mix of all channels (sounds like "every speaker plays every sound").
 
 ## 4. Troubleshooting
 

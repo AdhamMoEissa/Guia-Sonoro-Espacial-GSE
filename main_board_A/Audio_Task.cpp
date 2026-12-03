@@ -10,7 +10,25 @@
 #include "I2S_Output.h"
 
 static TaskHandle_t s_audioTaskHandle = nullptr;
-static int16_t s_outBuf[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
+
+// The mixer produces the 4 logical channels; the TDM frame carries one sample
+// per slot, so the block is padded out to AUDIO_TDM_TOTAL_SLOTS samples per
+// frame (FL, FR, RL, RR, then zeros for the unused slots).
+static int16_t s_mixBuf[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
+static int16_t s_outBuf[AUDIO_BLOCK_FRAMES * AUDIO_TDM_TOTAL_SLOTS];
+
+static void expandMixToSlots() {
+  for (int frame = 0; frame < AUDIO_BLOCK_FRAMES; ++frame) {
+    const int16_t* src = &s_mixBuf[frame * AUDIO_NUM_CHANNELS];
+    int16_t* dst = &s_outBuf[frame * AUDIO_TDM_TOTAL_SLOTS];
+    for (int ch = 0; ch < AUDIO_NUM_CHANNELS; ++ch) {
+      dst[ch] = src[ch];
+    }
+    for (int slot = AUDIO_NUM_CHANNELS; slot < AUDIO_TDM_TOTAL_SLOTS; ++slot) {
+      dst[slot] = 0;
+    }
+  }
+}
 
 static void audioTaskLoop(void* /*param*/) {
   const uint32_t blockPeriodUs =
@@ -25,7 +43,8 @@ static void audioTaskLoop(void* /*param*/) {
   while (true) {
     const int64_t tStart = esp_timer_get_time();
 
-    audioRenderBlock(s_outBuf, AUDIO_BLOCK_FRAMES);
+    audioRenderBlock(s_mixBuf, AUDIO_BLOCK_FRAMES);
+    expandMixToSlots();
 
     const uint32_t elapsedUs = static_cast<uint32_t>(esp_timer_get_time() - tStart);
     sumRenderUs += elapsedUs;
