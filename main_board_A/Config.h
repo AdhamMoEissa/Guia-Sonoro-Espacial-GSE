@@ -90,6 +90,10 @@
 #define REQUIRE_IMU 0
 // Note: a missing IMU can raise a fault cue via REQUIRE_IMU above.
 
+// Enable the I2C mux, ToF/ultrasonic/IMU sensor layer, and sonification task.
+// Set to 0 for audio-only bench testing when sensors/mux are not wired.
+#define GSE_SENSORS_ENABLED 0
+
 // ----------------------------------------------------------------------------
 // Distance zones (mm) and sonification
 // ----------------------------------------------------------------------------

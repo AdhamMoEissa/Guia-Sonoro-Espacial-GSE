@@ -15,8 +15,10 @@
 //   prio 2  SensorTask     50 Hz IMU / ToF / ultrasonic fusion
 // ----------------------------------------------------------------------------
 
+#if GSE_SENSORS_ENABLED
 static SonificationEngine s_sonification;
 static AudioEngineAdapter s_audioAdapter;
+#endif
 
 static void printBanner() {
   Serial.println();
@@ -46,6 +48,7 @@ void setup() {
     Serial.println("[ERR] Audio engine failed to initialise.");
   }
 
+#if GSE_SENSORS_ENABLED
   const bool spatialOk = spatialInit();
   if (!spatialOk) {
     Serial.println("[ERR] Sensor layer failed to initialise.");
@@ -59,6 +62,9 @@ void setup() {
   if (audioOk && !startSonificationTask(s_sonification, s_audioAdapter)) {
     Serial.println("[ERR] Could not start sonification task.");
   }
+#else
+  Serial.println("[INFO] Sensors disabled (GSE_SENSORS_ENABLED=0) - audio-only mode.");
+#endif
 
   Serial.println("[OK] Node A running.");
 }
