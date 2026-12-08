@@ -99,9 +99,7 @@ static void tryInitImu(uint32_t now) {
 }
 
 static void maybeRecoverBus(uint32_t now, uint16_t observedFaults) {
-  const bool hwFlag = !s_front.lastBusOk() || !s_frontLeft.lastBusOk() ||
-                      !s_frontRight.lastBusOk() || !s_rear.lastBusOk();
-  if (!hwFlag && observedFaults == s_lastObservedFaults) return;
+  if (observedFaults == s_lastObservedFaults) return;
   if (now - s_lastMuxRecoveryMs < MUX_RECOVERY_INTERVAL_MS) return;
 
   s_lastMuxRecoveryMs = now;
@@ -173,12 +171,13 @@ static void sensorTaskLoop(void* /*param*/) {
       }
     }
 
-    // --- Ultrasonic flanks (slower rate) ------------------------------------
-    if ((cycle % US_READ_EVERY_N_CYCLES) == 0) {
-      bool echo = s_leftUltrasonic.read(distance);
+    // --- Ultrasonic flanks (staggered 60 ms apart to avoid cross-talk) ------
+    const uint32_t usSlot = cycle % (US_READ_EVERY_N_CYCLES * 2u);
+    if (usSlot == 0) {
+      const bool echo = s_leftUltrasonic.read(distance);
       s_fusion.updateSingle(SectorId::LEFT, true, echo, echo ? distance : US_MAX_RANGE_MM, now);
-
-      echo = s_rightUltrasonic.read(distance);
+    } else if (usSlot == US_READ_EVERY_N_CYCLES) {
+      const bool echo = s_rightUltrasonic.read(distance);
       s_fusion.updateSingle(SectorId::RIGHT, true, echo, echo ? distance : US_MAX_RANGE_MM, now);
     }
 
