@@ -35,7 +35,7 @@
 // I2C devices that sit directly on the main bus (not behind the mux)
 // ----------------------------------------------------------------------------
 #define IMU_I2C_ADDR 0x68  // MPU-6050 with AD0 tied low
-#define IMU_ENABLED 1
+#define IMU_ENABLED 0
 
 // ----------------------------------------------------------------------------
 // Ultrasonic sensors (RCWL-1601 / US-016, 3.3 V native)
@@ -195,17 +195,20 @@
 
 // Run the 4-speaker routing self test at boot (phase 1 + phase 2).
 // Set to 0 once the hat is wired and verified.
-#define GSE_AUDIO_SELF_TEST 1
+#define GSE_AUDIO_SELF_TEST 0
 
 // ----------------------------------------------------------------------------
-// Telemetry (ESP-NOW broadcast to Node B + Serial CLI)
+// Telemetry (ESP-NOW peer-to-peer link to Node B + Serial CLI)
+// Peer MAC addresses (GSE_NODE_A_MAC / GSE_NODE_B_MAC) live in TelemetryPacket.h
 // ----------------------------------------------------------------------------
 #define TELEMETRY_TASK_PRIORITY 1
 #define TELEMETRY_TASK_STACK_BYTES 4096
 #define TELEMETRY_PERIOD_MS 100            // 10 Hz ESP-NOW broadcast
 #define TELEMETRY_SERIAL_INTERVAL_MS 1000  // 1 Hz status log when enabled
 #define TELEMETRY_SERIAL_STATUS_DEFAULT 0  // 0 = quiet; toggle with 's' over Serial
-#define TELEMETRY_ESPNOW_ENABLED 1
+#define TELEMETRY_TOF_ONELINE_DEFAULT 1    // 1 = print all 4 ToFs on 1 line; toggle with 'o'
+#define TELEMETRY_TOF_ONELINE_INTERVAL_MS 250  // 4 Hz live ToF readout
+#define TELEMETRY_ESPNOW_ENABLED 0
 #define TELEMETRY_ESPNOW_CHANNEL 1
 
 // ----------------------------------------------------------------------------

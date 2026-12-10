@@ -50,11 +50,45 @@ static bool s_newPacketPending = false;
 
 static uint32_t s_lastDrawMs = 0;
 static bool s_lastLinkAlive = false;
+#if !NODE_B_DEMO_MODE
+static uint32_t s_lastAckTxMs = 0;
+static bool s_espNowReady = false;
+#endif
 
 #if !NODE_B_DEMO_MODE
-static void onEspNowRecv(const esp_now_recv_info_t* /*info*/, const uint8_t* data, int len) {
+static void formatMacStr(const uint8_t mac[6], char* out, size_t len) {
+  snprintf(out, len, "%02X:%02X:%02X:%02X:%02X:%02X",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+static void printMacAddresses() {
+  uint8_t localMac[6] = {0};
+  if (esp_wifi_get_mac(WIFI_IF_STA, localMac) == ESP_OK) {
+    char macStr[18];
+    formatMacStr(localMac, macStr, sizeof(macStr));
+    Serial.printf("[MAC] Node B STA MAC : %s  (C: {0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X})\n",
+                  macStr, localMac[0], localMac[1], localMac[2],
+                  localMac[3], localMac[4], localMac[5]);
+  }
+  char cfgB[18], cfgA[18];
+  formatMacStr(kNodeBMac, cfgB, sizeof(cfgB));
+  formatMacStr(kNodeAMac, cfgA, sizeof(cfgA));
+  Serial.printf("[MAC] Configured B   : %s\n", cfgB);
+  Serial.printf("[MAC] Peer Node A    : %s%s\n", cfgA,
+                telemetryIsBroadcastMac(kNodeAMac)
+                    ? " (BROADCAST placeholder - set GSE_NODE_A_MAC in TelemetryPacket.h)"
+                    : "");
+}
+
+static void onEspNowRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
   if (data == nullptr || len != static_cast<int>(sizeof(TelemetryPacket))) {
     return;
+  }
+  if (!telemetryIsBroadcastMac(kNodeAMac)) {
+    if (info == nullptr || info->src_addr == nullptr ||
+        !telemetryMacEquals(info->src_addr, kNodeAMac)) {
+      return;
+    }
   }
 
   TelemetryPacket pkt;
@@ -88,7 +122,22 @@ static bool initEspNowReceiver() {
     return false;
   }
 
-  Serial.printf("[OK] Node B ESP-NOW listening on channel %d\n", TELEMETRY_ESPNOW_CHANNEL);
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, kNodeAMac, 6);
+  peer.ifidx = WIFI_IF_STA;
+  peer.channel = TELEMETRY_ESPNOW_CHANNEL;
+  peer.encrypt = false;
+
+  if (esp_now_add_peer(&peer) != ESP_OK) {
+    Serial.println("[ERR] Failed to add Node A ESP-NOW peer.");
+    return false;
+  }
+
+  s_espNowReady = true;
+  printMacAddresses();
+  Serial.printf("[OK] Node B ESP-NOW listening on ch %d (%s peer Node A)\n",
+                TELEMETRY_ESPNOW_CHANNEL,
+                telemetryIsBroadcastMac(kNodeAMac) ? "broadcast" : "unicast");
   return true;
 }
 #endif
@@ -317,6 +366,15 @@ void loop() {
     s_lastDrawMs = now;
     s_lastLinkAlive = linkAlive;
     atualizarLCD(pkt, linkAlive);
+  }
+
+  if (s_espNowReady && linkAlive && (now - s_lastAckTxMs) >= 1000UL) {
+    s_lastAckTxMs = now;
+    TelemetryAckPacket ack = {};
+    ack.lastRxSeq = pkt.seq;
+    ack.uptimeMs = now;
+    telemetryAckFinalize(ack);
+    esp_now_send(kNodeAMac, reinterpret_cast<const uint8_t*>(&ack), sizeof(ack));
   }
 
   delay(20);
