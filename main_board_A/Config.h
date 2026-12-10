@@ -84,11 +84,15 @@
 // operational. Ultrasonic presence cannot be proven (a missing echo looks the
 // same as a clear path), so only the four optical ToF sectors are required by
 // default. Set to 0 on a bench without the full harness.
-#define REQUIRED_SENSOR_MASK 0
-// Bench alternative (four optical ToF sectors must be healthy):
-// #define REQUIRED_SENSOR_MASK (SENSOR_BIT_FRONT | SENSOR_BIT_FL | SENSOR_BIT_FR | SENSOR_BIT_REAR)
+#define REQUIRED_SENSOR_MASK (SENSOR_BIT_FRONT | SENSOR_BIT_FL | SENSOR_BIT_FR | SENSOR_BIT_REAR)
+// Bench alternative (disable fault cues when sensors are unplugged):
+// #define REQUIRED_SENSOR_MASK 0
 #define REQUIRE_IMU 0
 // Note: a missing IMU can raise a fault cue via REQUIRE_IMU above.
+
+// Enable the I2C mux, ToF/ultrasonic/IMU sensor layer, and sonification task.
+// Set to 0 for audio-only bench testing when sensors/mux are not wired.
+#define GSE_SENSORS_ENABLED 1
 
 // ----------------------------------------------------------------------------
 // Distance zones (mm) and sonification
@@ -192,6 +196,17 @@
 // Run the 4-speaker routing self test at boot (phase 1 + phase 2).
 // Set to 0 once the hat is wired and verified.
 #define GSE_AUDIO_SELF_TEST 1
+
+// ----------------------------------------------------------------------------
+// Telemetry (ESP-NOW broadcast to Node B + Serial CLI)
+// ----------------------------------------------------------------------------
+#define TELEMETRY_TASK_PRIORITY 1
+#define TELEMETRY_TASK_STACK_BYTES 4096
+#define TELEMETRY_PERIOD_MS 100            // 10 Hz ESP-NOW broadcast
+#define TELEMETRY_SERIAL_INTERVAL_MS 1000  // 1 Hz status log when enabled
+#define TELEMETRY_SERIAL_STATUS_DEFAULT 0  // 0 = quiet; toggle with 's' over Serial
+#define TELEMETRY_ESPNOW_ENABLED 1
+#define TELEMETRY_ESPNOW_CHANNEL 1
 
 // ----------------------------------------------------------------------------
 // Tuning helpers

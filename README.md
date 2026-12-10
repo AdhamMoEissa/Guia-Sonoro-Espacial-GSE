@@ -1,10 +1,9 @@
 # SpatialAssist / GSE — 360° Wearable Spatial Audio Navigation
 
 An assistive embedded navigation prototype for visually impaired users. The
-wearable device fuses optical Time-of-Flight, ultrasonic and inertial sensing
-into four-channel spatial audio. This repository currently contains the
-single-board wearable firmware only; the handheld display and wireless link
-are planned for a later stage.
+wearable device (Node A) fuses optical Time-of-Flight, ultrasonic and inertial
+sensing into four-channel spatial audio, and streams live 10 Hz ESP-NOW
+telemetry to a handheld ST7735 radar display (Node B).
 
 > **Status:** working firmware for ESP32-C6. This is a research/capstone
 > prototype, **not** a certified mobility aid. Read the safety section before
@@ -24,6 +23,8 @@ are planned for a later stage.
 | MPU-6050 complementary filter + motion classification | Implemented |
 | Pentatonic zone mapping, habituation, micro-staggering | Implemented |
 | Fail-loud sensor health cues | Implemented |
+| ESP-NOW telemetry + Serial CLI (`Node A` → `Node B`) | Implemented |
+| Handheld ST7735 radar display (`main_board_B`) | Implemented |
 | Hardware validation on a full rig | **Required before use** |
 
 The previous README described a larger system than the repository contained.
@@ -254,11 +255,19 @@ main_board_A/                 # Node A firmware (Arduino sketch)
   SectorManager.*             # filtering, zones, grid rejection
   SonificationEngine.*        # musical mapping + scheduling
   Spatial_Nav.*               # sensor task + snapshot
+  Telemetry.*                 # 10 Hz ESP-NOW broadcast + Serial CLI
+  TelemetryPacket.h           # Shared binary packet (Node A <-> Node B)
   ZoneMap.h                   # zone mapping with hysteresis
+
+main_board_B/                 # Node B firmware (handheld radar display)
+  main_board_B.ino            # ESP-NOW receiver + ST7735 radar UI
+  TelemetryPacket.h           # Shared binary packet (byte-identical)
 
 docs/
   WIRING.md                   # sensor rig wiring (bench-validated)
   HARDWARE_TEST.md            # audio wiring + bring-up/debug guide
+  FULL_WIRING_DIAGRAM.md      # unified full-circuit schematic + tables
+  full_wiring_diagram.svg     # vector wiring diagram
 
 tests/
   vl53l5cx_diag/              # standalone VL53L5CX/mux diagnostic sketch

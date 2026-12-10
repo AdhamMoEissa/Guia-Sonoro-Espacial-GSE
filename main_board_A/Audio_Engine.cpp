@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "Audio_Task.h"
+#include "Config.h"
 #include "I2S_Output.h"
 #include "Voice.h"
 #include "Wavetables.h"
@@ -28,10 +29,12 @@ static AudioCommand s_cmdQueue[AUDIO_CMD_QUEUE_SIZE];
 static std::atomic<uint8_t> s_cmdHead{0};
 static std::atomic<uint8_t> s_cmdTail{0};
 static std::atomic<bool> s_audioReady{false};
+static portMUX_TYPE s_cmdProdMux = portMUX_INITIALIZER_UNLOCKED;
 
 static Voice s_voices[AUDIO_MAX_VOICES];
 static int32_t s_mixBus[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
 static int16_t s_masterGainQ15 = 13107;  // Default ~40% volume
+static uint8_t s_masterVolumePercent = AUDIO_DEFAULT_MASTER_VOLUME;
 
 // Soft-knee limiter LUT: index = |sample| >> 5, value = compressed magnitude.
 static int16_t s_softClipLut[1024];
@@ -59,10 +62,12 @@ static bool pushCommand(const AudioCommand& cmd) {
     return false;
   }
 
+  portENTER_CRITICAL(&s_cmdProdMux);
   const uint8_t head = s_cmdHead.load(std::memory_order_relaxed);
   const uint8_t nextHead = static_cast<uint8_t>((head + 1) & (AUDIO_CMD_QUEUE_SIZE - 1));
   const uint8_t tail = s_cmdTail.load(std::memory_order_acquire);
   if (nextHead == tail) {
+    portEXIT_CRITICAL(&s_cmdProdMux);
     s_metrics.droppedCommands++;
     return false;  // Queue full; drop rather than block a real-time-ish caller
   }
@@ -72,6 +77,7 @@ static bool pushCommand(const AudioCommand& cmd) {
 
   const uint8_t used = static_cast<uint8_t>((nextHead - tail) & (AUDIO_CMD_QUEUE_SIZE - 1));
   if (used > s_metrics.queueHighWater) s_metrics.queueHighWater = used;
+  portEXIT_CRITICAL(&s_cmdProdMux);
   return true;
 }
 
@@ -164,10 +170,15 @@ bool audioIsReady() {
 
 void audioSetMasterVolume(uint8_t percent) {
   if (percent > 100) percent = 100;
+  s_masterVolumePercent = percent;
   AudioCommand cmd = {};
   cmd.type = CMD_SET_MASTER_VOL;
   cmd.masterGainQ15 = static_cast<int16_t>((static_cast<int32_t>(percent) * 32767) / 100);
   pushCommand(cmd);
+}
+
+uint8_t audioGetMasterVolume() {
+  return s_masterVolumePercent;
 }
 
 bool audioPlayVoice(const VoiceParams& params) {

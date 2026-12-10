@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Spatial_Nav.h"
 #include "SonificationEngine.h"
+#include "Telemetry.h"
 
 // ----------------------------------------------------------------------------
 // Node A - wearable sensing + quadraphonic sonification
@@ -13,10 +14,13 @@
 //   prio 5  AudioTask      fixed-point render -> I2S TDM DMA
 //   prio 3  SonifyTask     100 Hz mapping + voice scheduling
 //   prio 2  SensorTask     50 Hz IMU / ToF / ultrasonic fusion
+//   prio 1  TelemetryTask  10 Hz ESP-NOW broadcast + Serial CLI
 // ----------------------------------------------------------------------------
 
+#if GSE_SENSORS_ENABLED
 static SonificationEngine s_sonification;
 static AudioEngineAdapter s_audioAdapter;
+#endif
 
 static void printBanner() {
   Serial.println();
@@ -46,6 +50,7 @@ void setup() {
     Serial.println("[ERR] Audio engine failed to initialise.");
   }
 
+#if GSE_SENSORS_ENABLED
   const bool spatialOk = spatialInit();
   if (!spatialOk) {
     Serial.println("[ERR] Sensor layer failed to initialise.");
@@ -59,8 +64,18 @@ void setup() {
   if (audioOk && !startSonificationTask(s_sonification, s_audioAdapter)) {
     Serial.println("[ERR] Could not start sonification task.");
   }
+#else
+  Serial.println("[INFO] Sensors disabled (GSE_SENSORS_ENABLED=0) - audio-only mode.");
+#endif
 
-  Serial.println("[OK] Node A running.");
+  if (!telemetryInit()) {
+    Serial.println("[WARN] ESP-NOW telemetry unavailable; Serial CLI still active.");
+  }
+  if (!telemetryStartTask()) {
+    Serial.println("[ERR] Could not start telemetry task.");
+  }
+
+  Serial.println("[OK] Node A running. Send 'h' over Serial for CLI help.");
 }
 
 void loop() {

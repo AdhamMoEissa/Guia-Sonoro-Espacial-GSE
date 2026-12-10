@@ -32,10 +32,19 @@ jobs:
         run: |
           arduino-cli lib install "SparkFun VL53L5CX Arduino Library@1.0.3"
           arduino-cli lib install "SparkFun VL53L1X 4m Laser Distance Sensor@1.2.12"
+          arduino-cli lib install "Adafruit GFX Library"
+          arduino-cli lib install "Adafruit ST7735 and ST7789 Library"
 
-      - name: Compile
+      - name: Compile Node A
         run: |
           arduino-cli compile \
             --fqbn "esp32:esp32:esp32c6:PartitionScheme=huge_app" \
             --warnings all \
             main_board_A
+
+      - name: Compile Node B
+        run: |
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32c6:PartitionScheme=huge_app" \
+            --warnings all \
+            main_board_B

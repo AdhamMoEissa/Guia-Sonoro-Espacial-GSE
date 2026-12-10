@@ -39,6 +39,9 @@ bool audioIsReady();
 // Sets overall output volume (0..100%).
 void audioSetMasterVolume(uint8_t percent);
 
+// Returns the last configured master volume (0..100%).
+uint8_t audioGetMasterVolume();
+
 // Queues a fully specified voice. Returns false if the queue is full or audio
 // is not initialised; callers may retry or count the drop.
 bool audioPlayVoice(const VoiceParams& params);
