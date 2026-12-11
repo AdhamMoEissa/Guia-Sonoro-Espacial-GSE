@@ -22,8 +22,9 @@
 // (32-bit mode) BCLK cycles per frame"). It selects one of those 8 slots with
 // the SD_MODE/GAIN straps, so the frame must always contain 8 slots.
 //
-// Therefore the frame carries all 8 slots and only the first 4 hold audio:
-//   slot 0 = FL, slot 1 = FR, slot 2 = RL, slot 3 = RR, slots 4..7 = zero.
+// Therefore the frame carries all 8 slots:
+//   slot 0 = FL, slot 1 = FR, slot 2 = RL, slot 3 = RR,
+//   slot 4 = duplicate of slot 2 (RL), slots 5..7 = zero.
 // The audio task pads the mix out to the full slot count before writing.
 //
 // Keeping the slot count and the DMA buffer size in sync (8 slots = 8 samples
@@ -67,7 +68,7 @@
 enum SpeakerId : uint8_t {
   SPEAKER_FL = 0,  // Front-Left  (Slot 0: SD=Vin, GAIN=GND)
   SPEAKER_FR = 1,  // Front-Right (Slot 1: SD=Vin, GAIN=Vin)
-  SPEAKER_RL = 2,  // Rear-Left   (Slot 2: SD=Vin, GAIN=Float)
+  SPEAKER_RL = 2,  // Rear-Left   (Slot 2: GAIN=Float, mirrored to Slot 4: GAIN=100k to GND)
   SPEAKER_RR = 3   // Rear-Right  (Slot 3: SD=Vin, GAIN=100k to Vin)
 };
 

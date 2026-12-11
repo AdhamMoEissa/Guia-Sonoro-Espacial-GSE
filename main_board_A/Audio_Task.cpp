@@ -13,7 +13,7 @@ static TaskHandle_t s_audioTaskHandle = nullptr;
 
 // The mixer produces the 4 logical channels; the TDM frame carries one sample
 // per slot, so the block is padded out to AUDIO_TDM_TOTAL_SLOTS samples per
-// frame (FL, FR, RL, RR, then zeros for the unused slots).
+// frame (FL, FR, RL, RR, duplicate RL on slot 4, then zeros for slots 5..7).
 static int16_t s_mixBuf[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
 static int16_t s_outBuf[AUDIO_BLOCK_FRAMES * AUDIO_TDM_TOTAL_SLOTS];
 
@@ -27,6 +27,7 @@ static void expandMixToSlots() {
     for (int slot = AUDIO_NUM_CHANNELS; slot < AUDIO_TDM_TOTAL_SLOTS; ++slot) {
       dst[slot] = 0;
     }
+    dst[4] = src[SPEAKER_RL];  // Amp 3 strapped to slot 4 (100k to GND) mirrors ch 2
   }
 }
 

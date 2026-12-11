@@ -208,7 +208,7 @@
 #define TELEMETRY_SERIAL_STATUS_DEFAULT 0  // 0 = quiet; toggle with 's' over Serial
 #define TELEMETRY_TOF_ONELINE_DEFAULT 1    // 1 = print all 4 ToFs on 1 line; toggle with 'o'
 #define TELEMETRY_TOF_ONELINE_INTERVAL_MS 250  // 4 Hz live ToF readout
-#define TELEMETRY_ESPNOW_ENABLED 0
+#define TELEMETRY_ESPNOW_ENABLED 1
 #define TELEMETRY_ESPNOW_CHANNEL 1
 
 // ----------------------------------------------------------------------------
