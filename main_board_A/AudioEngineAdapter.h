@@ -28,8 +28,8 @@ class AudioEngineAdapter {
 
     float gains[AUDIO_NUM_CHANNELS];
     if (cmd.omni) {
-      // System cue: equal energy in all four drivers.
-      for (int i = 0; i < AUDIO_NUM_CHANNELS; ++i) gains[i] = 0.5f;
+      // System cue: equal energy in both stereo drivers (0.7071^2 * 2 == 1.0).
+      for (int i = 0; i < AUDIO_NUM_CHANNELS; ++i) gains[i] = 0.7071f;
     } else {
       quadPanGains(static_cast<float>(cmd.azimuthDeg), gains);
     }

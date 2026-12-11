@@ -1,9 +1,8 @@
 #ifndef GSE_QUAD_PANNER_H
 #define GSE_QUAD_PANNER_H
 
-// Constant-power panning for four speakers arranged as:
-//   FL = -45 deg, FR = +45 deg, RR = +135 deg, RL = -135 deg (225 deg)
-// Channel order matches SpeakerId in Audio_Config.h: FL, FR, RL, RR.
+// Constant-power stereo panning for two speakers (Left = -90 deg, Right = +90 deg).
+// Channel order matches SpeakerId in Audio_Config.h: LEFT (0), RIGHT (1).
 
 #include <math.h>
 #include <stdint.h>
@@ -20,29 +19,18 @@ inline float quadWrap360(float deg) {
   return deg;
 }
 
-// Fills out[4] with Q15-style linear gains (0..1) for a target azimuth.
-// The two speakers bracketing the angle receive cos/sin weights; the other two
-// receive zero. Sum of squares is 1.0 by construction.
+// Fills out[2] with linear gains (0..1) for a target azimuth.
+// Maps sin(azimuth) onto [-1, +1] -> p in [0, 1] (-90 deg = full Left,
+// 0 / 180 deg = equal center, +90 deg = full Right). L^2 + R^2 == 1.0.
 inline void quadPanGains(float azimuthDeg, float out[AUDIO_NUM_CHANNELS]) {
-  for (int i = 0; i < AUDIO_NUM_CHANNELS; ++i) out[i] = 0.0f;
+  const float rad = azimuthDeg * static_cast<float>(M_PI) / 180.0f;
+  float x = sinf(rad);
+  if (x < -1.0f) x = -1.0f;
+  if (x > 1.0f) x = 1.0f;
 
-  // Speaker ring in counter-clockwise order starting at front-left.
-  static const uint8_t ring[4] = {SPEAKER_FL, SPEAKER_FR, SPEAKER_RR, SPEAKER_RL};
-
-  const float shifted = quadWrap360(azimuthDeg + 45.0f);
-  int quad = static_cast<int>(shifted / 90.0f);
-  if (quad < 0) quad = 0;
-  if (quad > 3) quad = 3;
-
-  const float local = shifted - static_cast<float>(quad) * 90.0f;
-  const float p = local / 90.0f;  // 0..1 across the quadrant
-  const float a = cosf(p * static_cast<float>(M_PI) * 0.5f);
-  const float b = sinf(p * static_cast<float>(M_PI) * 0.5f);
-
-  const uint8_t lo = ring[quad];
-  const uint8_t hi = ring[(quad + 1) & 3];
-  out[lo] += a;
-  out[hi] += b;
+  const float p = 0.5f * (x + 1.0f);  // 0 = full Left, 0.5 = center, 1 = full Right
+  out[SPEAKER_LEFT] = cosf(p * static_cast<float>(M_PI) * 0.5f);
+  out[SPEAKER_RIGHT] = sinf(p * static_cast<float>(M_PI) * 0.5f);
 }
 
 // Applies a scalar amplitude to precomputed pan gains.

@@ -97,7 +97,7 @@ static void printCliHelp() {
   Serial.println("  + / - : master volume +5% / -5%");
   Serial.println("  m     : print audio & ESP-NOW metrics");
   Serial.println("  a     : print local & peer MAC addresses");
-  Serial.println("  t     : run 4-speaker routing self-test");
+  Serial.println("  t     : run 2-speaker stereo routing self-test");
 }
 
 static void printMetrics() {

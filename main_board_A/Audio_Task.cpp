@@ -11,10 +11,11 @@
 
 static TaskHandle_t s_audioTaskHandle = nullptr;
 
-// The mixer produces the 4 logical channels; the TDM frame carries one sample
-// per slot, so the block is padded out to AUDIO_TDM_TOTAL_SLOTS samples per
-// frame (FL, FR, RL, RR, duplicate RL on slot 4, then zeros for slots 5..7).
+// The mixer produces the 2 stereo channels (Left, Right).
+// In TDM mode (AUDIO_I2S_USE_TDM == 1), the block is padded out to
+// AUDIO_TDM_TOTAL_SLOTS samples per frame (Left, Right, then zeros for slots 2..7).
 static int16_t s_mixBuf[AUDIO_BLOCK_FRAMES * AUDIO_NUM_CHANNELS];
+#if AUDIO_I2S_USE_TDM
 static int16_t s_outBuf[AUDIO_BLOCK_FRAMES * AUDIO_TDM_TOTAL_SLOTS];
 
 static void expandMixToSlots() {
@@ -27,9 +28,9 @@ static void expandMixToSlots() {
     for (int slot = AUDIO_NUM_CHANNELS; slot < AUDIO_TDM_TOTAL_SLOTS; ++slot) {
       dst[slot] = 0;
     }
-    dst[4] = src[SPEAKER_RL];  // Amp 3 strapped to slot 4 (100k to GND) mirrors ch 2
   }
 }
+#endif
 
 static void audioTaskLoop(void* /*param*/) {
   const uint32_t blockPeriodUs =
@@ -45,7 +46,14 @@ static void audioTaskLoop(void* /*param*/) {
     const int64_t tStart = esp_timer_get_time();
 
     audioRenderBlock(s_mixBuf, AUDIO_BLOCK_FRAMES);
+#if AUDIO_I2S_USE_TDM
     expandMixToSlots();
+    const int16_t* dmaBuf = s_outBuf;
+    const size_t dmaBytes = sizeof(s_outBuf);
+#else
+    const int16_t* dmaBuf = s_mixBuf;
+    const size_t dmaBytes = sizeof(s_mixBuf);
+#endif
 
     const uint32_t elapsedUs = static_cast<uint32_t>(esp_timer_get_time() - tStart);
     sumRenderUs += elapsedUs;
@@ -65,7 +73,7 @@ static void audioTaskLoop(void* /*param*/) {
 
     // Blocks until a DMA buffer is free, yielding the CPU to lower-priority
     // tasks in between. A bounded timeout keeps a stuck bus from spinning.
-    if (!i2sOutputWrite(s_outBuf, sizeof(s_outBuf))) {
+    if (!i2sOutputWrite(dmaBuf, dmaBytes)) {
       audioMetricsNoteI2sError();
       ++consecutiveWriteErrors;
       if (consecutiveWriteErrors >= 8) {

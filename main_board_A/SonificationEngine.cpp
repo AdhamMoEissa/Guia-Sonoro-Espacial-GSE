@@ -118,9 +118,16 @@ VoiceCommand SonificationEngine::buildObstacleCommand(const SectorState& sector,
 
   cmd.freqHz = noteForZone(sector.zone);
   if (sector.isHeadHazard) cmd.freqHz *= 2.0f;  // +1 octave for head-height threats
-  cmd.mix.sine = mixToQ15(sine);
-  cmd.mix.saw = mixToQ15(saw);
-  cmd.mix.square = mixToQ15(square);
+  if (sector.id == SectorId::REAR) {
+    // Stereo mode: lower rear obstacles by a fourth and soften to pure sine so
+    // center-panned rear threats stay audibly distinct from front obstacles.
+    cmd.freqHz *= 0.75f;
+    cmd.mix = WAVE_SINE;
+  } else {
+    cmd.mix.sine = mixToQ15(sine);
+    cmd.mix.saw = mixToQ15(saw);
+    cmd.mix.square = mixToQ15(square);
+  }
   cmd.attackMs = SONIFY_ATTACK_MS;
   cmd.decayMs = decayMs;
   cmd.expDecay = true;

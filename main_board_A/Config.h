@@ -193,7 +193,7 @@
 // ----------------------------------------------------------------------------
 #define AUDIO_DEFAULT_MASTER_VOLUME 25
 
-// Run the 4-speaker routing self test at boot (phase 1 + phase 2).
+// Run the 2-speaker stereo routing self test at boot (phase 1 + phase 2).
 // Set to 0 once the hat is wired and verified.
 #define GSE_AUDIO_SELF_TEST 0
 

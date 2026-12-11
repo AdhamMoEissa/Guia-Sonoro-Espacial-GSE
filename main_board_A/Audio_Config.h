@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 // ============================================================================
-// Audio subsystem configuration (ESP32-C6, 4x MAX98357A on one TDM bus)
+// Audio subsystem configuration (ESP32-C6, 2x MAX98357A stereo)
 // ============================================================================
 
 // Sample rate in Hz (MAX98357A supports 8, 16, 32, 44.1, 48 kHz).
@@ -15,23 +15,16 @@
 #define AUDIO_BLOCK_FRAMES 128
 #define AUDIO_DMA_BUF_COUNT 6
 
-// 4 logical audio channels (FL, FR, RL, RR) mapped onto a TDM frame.
+// 2 logical audio channels (Left, Right).
 //
-// The MAX98357A always works with an 8-slot frame: 128 BCLK in 16-bit mode,
-// 256 BCLK in 32-bit mode (datasheet: "there must be 128 (16-bit mode) or 256
-// (32-bit mode) BCLK cycles per frame"). It selects one of those 8 slots with
-// the SD_MODE/GAIN straps, so the frame must always contain 8 slots.
-//
-// Therefore the frame carries all 8 slots:
-//   slot 0 = FL, slot 1 = FR, slot 2 = RL, slot 3 = RR,
-//   slot 4 = duplicate of slot 2 (RL), slots 5..7 = zero.
-// The audio task pads the mix out to the full slot count before writing.
-//
-// Keeping the slot count and the DMA buffer size in sync (8 slots = 8 samples
-// per frame) is what makes the TDM slot mapping deterministic; if the buffer
-// holds fewer samples than the frame has slots, the hardware consumes them at
-// the wrong rate and every slot ends up carrying a rotating mix of channels.
-#define AUDIO_NUM_CHANNELS 4
+// AUDIO_I2S_USE_TDM:
+//   1 (default): 8-slot TDM frame (slot 0 = Left [SD=5V, GAIN=GND],
+//                slot 1 = Right [SD=5V, GAIN=5V], slots 2..7 = zero).
+//                Matches the existing FL/FR MAX98357A wiring with zero hardware changes.
+//   0          : standard Philips I2S stereo (requires SD channel-select resistor
+//                on the Right MAX98357A).
+#define AUDIO_NUM_CHANNELS 2
+#define AUDIO_I2S_USE_TDM 1
 #define AUDIO_TDM_TOTAL_SLOTS 8
 #define AUDIO_TDM_WS_WIDTH 1  // 1 BCLK sync pulse -> MAX98357A detects TDM mode
 #define AUDIO_TDM_BIT_SHIFT 1  // data starts one BCLK after the sync edge
@@ -56,7 +49,7 @@
 // several voices plus system cues coincide.
 #define AUDIO_ENABLE_SOFT_CLIP 1
 
-// ESP32-C6 I2S pins wired in parallel to all 4 MAX98357A boards.
+// ESP32-C6 I2S pins wired in parallel to both MAX98357A boards.
 // Plain I/O, no strapping roles, no conflict with the rig's I2C (22/23) and
 // ultrasonic (18-21) pins documented in docs/WIRING.md.
 // Note: On generic clones, BCLK is sometimes labeled RCLK.
@@ -64,12 +57,12 @@
 #define AUDIO_PIN_LRC 2
 #define AUDIO_PIN_DOUT 3
 
-// Speaker slot indices matching the TDM slot strapping on each MAX98357A.
+// Speaker channel indices matching the TDM slot strapping on each MAX98357A.
 enum SpeakerId : uint8_t {
-  SPEAKER_FL = 0,  // Front-Left  (Slot 0: SD=Vin, GAIN=GND)
-  SPEAKER_FR = 1,  // Front-Right (Slot 1: SD=Vin, GAIN=Vin)
-  SPEAKER_RL = 2,  // Rear-Left   (Slot 2: GAIN=Float, mirrored to Slot 4: GAIN=100k to GND)
-  SPEAKER_RR = 3   // Rear-Right  (Slot 3: SD=Vin, GAIN=100k to Vin)
+  SPEAKER_LEFT = 0,   // Left  (TDM Slot 0: SD=Vin, GAIN=GND)
+  SPEAKER_RIGHT = 1,  // Right (TDM Slot 1: SD=Vin, GAIN=Vin)
+  SPEAKER_FL = SPEAKER_LEFT,
+  SPEAKER_FR = SPEAKER_RIGHT
 };
 
 // Oscillator blend weights in Q15 format (0 = off, 32767 = full scale).

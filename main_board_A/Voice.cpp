@@ -88,8 +88,6 @@ void Voice::render(int32_t* mixBus, int frames) {
   const int16_t* sqrT = _sqrTbl;
   const int16_t g0 = _gains[0];
   const int16_t g1 = _gains[1];
-  const int16_t g2 = _gains[2];
-  const int16_t g3 = _gains[3];
 
   int32_t env = _env;
   bool inAttack = _inAttack;
@@ -145,12 +143,10 @@ void Voice::render(int32_t* mixBus, int frames) {
     // 3. Apply envelope (Q24 >> 9 = Q15).
     sample = (sample * (env >> 9)) >> 15;
 
-    // 4. Pan into the 4 speaker channels.
+    // 4. Pan into the 2 stereo channels.
     int32_t* out = &mixBus[i * AUDIO_NUM_CHANNELS];
     if (g0) out[0] += (sample * g0) >> 15;
     if (g1) out[1] += (sample * g1) >> 15;
-    if (g2) out[2] += (sample * g2) >> 15;
-    if (g3) out[3] += (sample * g3) >> 15;
 
     phase += inc;
   }

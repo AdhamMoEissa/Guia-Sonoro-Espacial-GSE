@@ -3,7 +3,11 @@
 
 #include <Arduino.h>
 #include <driver/gpio.h>
+#if AUDIO_I2S_USE_TDM
 #include <driver/i2s_tdm.h>
+#else
+#include <driver/i2s_std.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -23,16 +27,16 @@ bool i2sOutputInit() {
     return false;
   }
 
+#if AUDIO_I2S_USE_TDM
   // All 8 slots of the TDM frame are enabled. The MAX98357A always works with
   // an 8-slot frame (128 BCLK in 16-bit mode) and selects its slot with the
-  // SD_MODE/GAIN straps, so the frame must contain all 8 slots. Channels
-  // FL/FR/RL/RR occupy slots 0..3; slots 4..7 carry zeros.
+  // SD_MODE/GAIN straps, so the frame must contain 8 slots. Stereo channels
+  // Left/Right occupy slots 0..1; slots 2..7 carry zeros.
   //
   // Enabling every slot also keeps the DMA buffer size (samples per frame) in
   // sync with the frame the hardware clocks out. With fewer samples in the
   // buffer than the frame has slots, the samples are consumed at the wrong
-  // rate and each slot ends up carrying a rotating mix of all channels -
-  // which sounds like "every speaker plays every sound".
+  // rate and each slot ends up carrying a rotating mix of all channels.
   i2s_tdm_slot_mask_t activeSlots = static_cast<i2s_tdm_slot_mask_t>(
       I2S_TDM_SLOT0 | I2S_TDM_SLOT1 | I2S_TDM_SLOT2 | I2S_TDM_SLOT3 |
       I2S_TDM_SLOT4 | I2S_TDM_SLOT5 | I2S_TDM_SLOT6 | I2S_TDM_SLOT7);
@@ -63,6 +67,26 @@ bool i2sOutputInit() {
     s_txHandle = nullptr;
     return false;
   }
+#else
+  i2s_std_config_t stdCfg = {};
+  stdCfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE);
+  stdCfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
+      I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  stdCfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+  stdCfg.gpio_cfg.bclk = static_cast<gpio_num_t>(AUDIO_PIN_BCLK);
+  stdCfg.gpio_cfg.ws   = static_cast<gpio_num_t>(AUDIO_PIN_LRC);
+  stdCfg.gpio_cfg.dout = static_cast<gpio_num_t>(AUDIO_PIN_DOUT);
+  stdCfg.gpio_cfg.din  = I2S_GPIO_UNUSED;
+  stdCfg.gpio_cfg.invert_flags.mclk_inv = false;
+  stdCfg.gpio_cfg.invert_flags.bclk_inv = false;
+  stdCfg.gpio_cfg.invert_flags.ws_inv   = false;
+
+  if (i2s_channel_init_std_mode(s_txHandle, &stdCfg) != ESP_OK) {
+    i2s_del_channel(s_txHandle);
+    s_txHandle = nullptr;
+    return false;
+  }
+#endif
 
   if (i2s_channel_enable(s_txHandle) != ESP_OK) {
     i2s_del_channel(s_txHandle);

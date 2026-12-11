@@ -227,15 +227,13 @@ void audioSelfTest() {
     float freqHz;
     const char* name;
   };
-  static const SelfTestStep steps[4] = {
-      {SPEAKER_FL, 440.0f, "FRONT-LEFT  440 Hz"},
-      {SPEAKER_FR, 660.0f, "FRONT-RIGHT 660 Hz"},
-      {SPEAKER_RL, 880.0f, "REAR-LEFT   880 Hz"},
-      {SPEAKER_RR, 1320.0f, "REAR-RIGHT 1320 Hz"},
+  static const SelfTestStep steps[2] = {
+      {SPEAKER_LEFT, 440.0f, "LEFT  440 Hz"},
+      {SPEAKER_RIGHT, 660.0f, "RIGHT 660 Hz"},
   };
 
   Serial.println("[SELFTEST] phase 1: one speaker at a time");
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 2; ++i) {
     audioStopAll();
     delay(150);
     Serial.printf("[SELFTEST] expect %s on its own speaker\n", steps[i].name);
@@ -243,11 +241,11 @@ void audioSelfTest() {
     delay(1000);
   }
 
-  // Phase 2: all four channels at once. A correctly wired rig gives one pitch
-  // per speaker; a broken one gives every speaker the whole chord.
+  // Phase 2: both channels at once. A correctly wired rig gives one pitch
+  // per speaker; a broken one gives both speakers the whole chord.
   audioStopAll();
   delay(200);
-  Serial.println("[SELFTEST] phase 2: all four channels at once (expect one pitch per speaker)");
+  Serial.println("[SELFTEST] phase 2: both channels at once (expect one pitch per speaker)");
   for (int ch = 0; ch < AUDIO_NUM_CHANNELS; ++ch) {
     VoiceParams p = {};
     p.phaseInc = freqToPhaseInc(steps[ch].freqHz);

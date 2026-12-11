@@ -14,7 +14,7 @@ struct VoiceParams {
   uint16_t decayMs = 200;
   bool expDecay = true;
   uint8_t priority = 1;  // 0 ambient, 1 warning, 2 critical/system
-  int16_t gains[AUDIO_NUM_CHANNELS] = {0, 0, 0, 0};
+  int16_t gains[AUDIO_NUM_CHANNELS] = {0, 0};
 };
 
 // Live counters written by the audio task.
@@ -55,18 +55,18 @@ bool audioPlayOnSpeaker(float freqHz, WaveMix mix, uint16_t durationMs, SpeakerI
 
 // Hardware bring-up self test:
 //   phase 1 - one channel at a time, each with its own pitch
-//             (FL 440 Hz, FR 660 Hz, RL 880 Hz, RR 1320 Hz)
-//   phase 2 - all four channels at once, one distinct pitch per channel
+//             (LEFT 440 Hz, RIGHT 660 Hz)
+//   phase 2 - both channels at once, one distinct pitch per channel
 // What you hear identifies the failure mode:
 //   single pitch per speaker      -> TDM works, straps are wrong or swapped
-//   every speaker plays one pitch -> both amps are on the same TDM slot
-//   every speaker plays a chord   -> the amps are not in TDM mode
+//   both speakers play one pitch  -> both amps are on the same TDM slot
+//   both speakers play a chord    -> the amps are not in TDM mode
 void audioSelfTest();
 
 // Begins a click-free release of all active voices.
 void audioStopAll();
 
-// Internal: renders one interleaved 4-channel int16 block (called by Audio_Task).
+// Internal: renders one interleaved 2-channel int16 block (called by Audio_Task).
 void audioRenderBlock(int16_t* outInterleaved, int frames);
 
 // Metrics snapshot (safe to call from any task).

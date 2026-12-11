@@ -24,8 +24,8 @@ uint32_t freqToPhaseInc(float freqHz);
 // performs a lookup, never a floating-point exp().
 uint16_t decayKForMs(uint16_t durationMs);
 
-// Converts a 0..359 degree azimuth (0=front, 90=right, 180=rear, 270=left)
-// into equal-power Q15 gains for FL, FR, RL, RR.
+// Converts an azimuth in degrees (0=front, +90=right, 180=rear, -90/270=left)
+// into constant-power Q15 stereo gains for Left and Right.
 void azimuthToSpeakerGains(int16_t azimuthDeg, int16_t gains[AUDIO_NUM_CHANNELS]);
 
 #endif // WAVETABLES_H

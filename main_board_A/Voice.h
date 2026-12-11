@@ -6,7 +6,7 @@
 #include "Audio_Config.h"
 
 // Single polyphonic synth voice: wavetable mix, configurable attack,
-// exponential or linear decay, click-free release, and 4-speaker panning.
+// exponential or linear decay, click-free release, and 2-speaker stereo panning.
 // All rendering is integer-only; no allocation or floating point in render().
 class Voice {
  public:
@@ -25,7 +25,7 @@ class Voice {
   // Stops the voice immediately (used only for a near-silent stolen voice).
   void stop();
 
-  // Renders 'frames' samples and adds them into the interleaved 4-ch int32 bus.
+  // Renders 'frames' samples and adds them into the interleaved 2-ch int32 bus.
   void render(int32_t* mixBus, int frames);
 
   bool isActive() const { return _active; }
@@ -56,7 +56,7 @@ class Voice {
   uint8_t _decayTick = 0;
   uint8_t _priority = 1;
 
-  int16_t _gains[AUDIO_NUM_CHANNELS] = {0, 0, 0, 0};  // Q15 speaker gains
+  int16_t _gains[AUDIO_NUM_CHANNELS] = {0, 0};  // Q15 speaker gains
 };
 
 #endif  // VOICE_H

@@ -8,7 +8,7 @@
 #include "Telemetry.h"
 
 // ----------------------------------------------------------------------------
-// Node A - wearable sensing + quadraphonic sonification
+// Node A - wearable sensing + stereo spatial sonification
 // ----------------------------------------------------------------------------
 // Task layout (single-core ESP32-C6, priority based):
 //   prio 5  AudioTask      fixed-point render -> I2S TDM DMA
@@ -29,7 +29,11 @@ static void printBanner() {
   Serial.printf(" Firmware %d.%d.%d | target ESP32-C6\n", GSE_FW_VERSION_MAJOR,
                 GSE_FW_VERSION_MINOR, GSE_FW_VERSION_PATCH);
   Serial.println(" 8x8 ToF + 3x single-zone ToF + 2x ultrasonic + IMU");
-  Serial.println(" 4-channel TDM audio (MAX98357A x4)");
+#if AUDIO_I2S_USE_TDM
+  Serial.println(" 2-channel stereo TDM audio (MAX98357A x2)");
+#else
+  Serial.println(" 2-channel stereo I2S audio (MAX98357A x2)");
+#endif
   Serial.println("============================================================");
 }
 
@@ -41,7 +45,11 @@ void setup() {
   const bool audioOk = audioInit();
   if (audioOk) {
     audioSetMasterVolume(AUDIO_DEFAULT_MASTER_VOLUME);
-    Serial.println("[OK] Audio engine running (32 kHz, 4-ch TDM).");
+#if AUDIO_I2S_USE_TDM
+    Serial.println("[OK] Audio engine running (32 kHz, 2-ch stereo TDM).");
+#else
+    Serial.println("[OK] Audio engine running (32 kHz, 2-ch stereo I2S).");
+#endif
 #if GSE_AUDIO_SELF_TEST
     Serial.println("[SELFTEST] starting speaker routing test...");
     audioSelfTest();

@@ -130,31 +130,20 @@ uint32_t freqToPhaseInc(float freqHz) {
 }
 
 void azimuthToSpeakerGains(int16_t azimuthDeg, int16_t gains[AUDIO_NUM_CHANNELS]) {
-  for (int ch = 0; ch < AUDIO_NUM_CHANNELS; ++ch) {
-    gains[ch] = 0;
-  }
+  const float rad = static_cast<float>(azimuthDeg) * static_cast<float>(M_PI) / 180.0f;
+  float x = sinf(rad);
+  if (x < -1.0f) x = -1.0f;
+  if (x > 1.0f) x = 1.0f;
 
-  // Wrap angle into [0, 359].
-  int deg = azimuthDeg % 360;
-  if (deg < 0) deg += 360;
+  const float p = 0.5f * (x + 1.0f);  // 0 = full Left, 0.5 = center, 1 = full Right
+  const float angle = p * static_cast<float>(M_PI) * 0.5f;
+  int32_t gL = static_cast<int32_t>(cosf(angle) * 32767.0f + 0.5f);
+  int32_t gR = static_cast<int32_t>(sinf(angle) * 32767.0f + 0.5f);
+  if (gL < 0) gL = 0;
+  if (gL > 32767) gL = 32767;
+  if (gR < 0) gR = 0;
+  if (gR > 32767) gR = 32767;
 
-  // Speakers sit at 45 (FR), 135 (RR), 225 (RL), 315 (FL).
-  // Shift by +45 so each 90-degree quadrant maps cleanly to a speaker pair.
-  static const uint8_t ring[4] = {SPEAKER_FL, SPEAKER_FR, SPEAKER_RR, SPEAKER_RL};
-  int shifted = (deg + 45) % 360;
-  int quad = shifted / 90;         // 0..3
-  int localDeg = shifted % 90;     // 0..89 within the quadrant
-
-  // Equal-power pan using the first quadrant of the sine table (indices 0..64).
-  int sinIdx = (localDeg * 64) / 90;
-  int cosIdx = 64 - sinIdx;
-
-  // Scale TABLE_PEAK (28000) up to Q15 (32767).
-  int32_t gA = (static_cast<int32_t>(s_sineTable[cosIdx]) * 32767) / static_cast<int32_t>(TABLE_PEAK);
-  int32_t gB = (static_cast<int32_t>(s_sineTable[sinIdx]) * 32767) / static_cast<int32_t>(TABLE_PEAK);
-  if (gA > 32767) gA = 32767;
-  if (gB > 32767) gB = 32767;
-
-  gains[ring[quad]] = static_cast<int16_t>(gA);
-  gains[ring[(quad + 1) & 3]] = static_cast<int16_t>(gB);
+  gains[SPEAKER_LEFT] = static_cast<int16_t>(gL);
+  gains[SPEAKER_RIGHT] = static_cast<int16_t>(gR);
 }
