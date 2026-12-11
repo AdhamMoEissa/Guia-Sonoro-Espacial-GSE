@@ -1,5 +1,6 @@
 #include "ImuProcessor.h"
 
+#include <Arduino.h>
 #include <math.h>
 
 // MPU-6050 register map (subset).
@@ -81,25 +82,50 @@ bool ImuProcessor::begin(TwoWire& wire, uint8_t address) {
   _address = address;
   _online = false;
 
-  uint8_t whoAmI = 0;
-  if (!readBytes(REG_WHO_AM_I, &whoAmI, 1)) {
-    return false;
-  }
-  // MPU-6050 reports 0x68; some MPU-6500-class clones report 0x70.
-  if (whoAmI != 0x68 && whoAmI != 0x70 && whoAmI != 0x71) {
+  _wire->beginTransmission(_address);
+  const uint8_t ackErr = _wire->endTransmission();
+  if (ackErr != 0) {
+    Serial.printf("[IMU] no ACK at 0x%02X (Wire err=%u)\n", _address, ackErr);
+    const uint8_t altAddr = (_address == 0x68) ? 0x69 : 0x68;
+    _wire->beginTransmission(altAddr);
+    if (_wire->endTransmission() == 0) {
+      Serial.printf("[IMU] hint: device responded at 0x%02X (check AD0)\n", altAddr);
+    }
     return false;
   }
 
-  if (!writeReg(REG_PWR_MGMT_1, 0x80)) return false;  // device reset
+  uint8_t whoAmI = 0;
+  if (!readBytes(REG_WHO_AM_I, &whoAmI, 1)) {
+    Serial.printf("[IMU] failed to read WHO_AM_I at 0x%02X\n", _address);
+    return false;
+  }
+  // MPU-6050 reports 0x68; MPU-6500/clones commonly report 0x70, 0x71, 0x72, or 0x98.
+  if (whoAmI != 0x68 && whoAmI != 0x70 && whoAmI != 0x71 &&
+      whoAmI != 0x72 && whoAmI != 0x98) {
+    Serial.printf("[IMU] unexpected WHO_AM_I=0x%02X at 0x%02X\n", whoAmI, _address);
+    return false;
+  }
+  Serial.printf("[IMU] detected WHO_AM_I=0x%02X at 0x%02X\n", whoAmI, _address);
+
+  auto writeChecked = [this](uint8_t reg, uint8_t val) -> bool {
+    if (!writeReg(reg, val)) {
+      Serial.printf("[IMU] config write failed at reg 0x%02X\n", reg);
+      return false;
+    }
+    return true;
+  };
+
+  if (!writeChecked(REG_PWR_MGMT_1, 0x80)) return false;  // device reset
   delay(100);
-  if (!writeReg(REG_PWR_MGMT_1, 0x01)) return false;  // PLL with X gyro reference
-  if (!writeReg(REG_SMPLRT_DIV, 0x04)) return false;      // 200 Hz with DLPF on
-  if (!writeReg(REG_CONFIG, IMU_DLPF_CFG)) return false;  // ~44/42 Hz
-  if (!writeReg(REG_GYRO_CONFIG, static_cast<uint8_t>(IMU_GYRO_FS_SEL << 3))) return false;
-  if (!writeReg(REG_ACCEL_CONFIG, 0x00)) return false;  // +/-2 g
+  if (!writeChecked(REG_PWR_MGMT_1, 0x01)) return false;  // PLL with X gyro reference
+  if (!writeChecked(REG_SMPLRT_DIV, 0x04)) return false;      // 200 Hz with DLPF on
+  if (!writeChecked(REG_CONFIG, IMU_DLPF_CFG)) return false;  // ~44/42 Hz
+  if (!writeChecked(REG_GYRO_CONFIG, static_cast<uint8_t>(IMU_GYRO_FS_SEL << 3))) return false;
+  if (!writeChecked(REG_ACCEL_CONFIG, 0x00)) return false;  // +/-2 g
 
   delay(IMU_CALIBRATION_SETTLE_MS);
   if (!calibrateGyro()) {
+    Serial.println("[IMU] gyro calibration failed (I2C read error)");
     return false;
   }
 

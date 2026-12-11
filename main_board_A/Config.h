@@ -35,7 +35,7 @@
 // I2C devices that sit directly on the main bus (not behind the mux)
 // ----------------------------------------------------------------------------
 #define IMU_I2C_ADDR 0x68  // MPU-6050 with AD0 tied low
-#define IMU_ENABLED 0
+#define IMU_ENABLED 1
 
 // ----------------------------------------------------------------------------
 // Ultrasonic sensors (RCWL-1601 / US-016, 3.3 V native)

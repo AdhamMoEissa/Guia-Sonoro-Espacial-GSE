@@ -10,6 +10,7 @@
 #include "Multizone_ToF.h"
 #include "SectorManager.h"
 #include "Single_Zone_ToF.h"
+#include "TCA_Mux.h"
 #include "Ultrasonic.h"
 
 // ----------------------------------------------------------------------------
@@ -89,6 +90,7 @@ static void tryInitImu(uint32_t now) {
   s_imuInit.lastAttemptMs = now;
 
   Serial.println("[IMU] initialising MPU-6050...");
+  deselectTCAChannel();
   if (!s_imu.begin(Wire, IMU_I2C_ADDR)) {
     Serial.println("[IMU] MPU-6050 FAILED (tilt compensation disabled)");
     return;
@@ -123,6 +125,7 @@ static void sensorTaskLoop(void* /*param*/) {
     if (IMU_ENABLED) {
       tryInitImu(now);
       if (s_imu.online()) {
+        deselectTCAChannel();
         if (s_imu.update()) {
           s_fusion.setImu(s_imu.state());
         } else {
