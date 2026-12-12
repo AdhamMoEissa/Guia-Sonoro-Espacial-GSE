@@ -22,7 +22,7 @@
 // ----------------------------------------------------------------------------
 #define PIN_I2C_SDA 23
 #define PIN_I2C_SCL 22
-#define I2C_CLOCK_HZ 400000
+#define I2C_CLOCK_HZ 100000
 #define I2C_TIMEOUT_MS 25
 
 #define TCA9548A_ADDR 0x70
@@ -34,7 +34,7 @@
 // ----------------------------------------------------------------------------
 // I2C devices that sit directly on the main bus (not behind the mux)
 // ----------------------------------------------------------------------------
-#define IMU_I2C_ADDR 0x68  // MPU-6050 with AD0 tied low
+#define IMU_I2C_ADDR 0x69  // Grove IMU 9DOF ICM-20600 default (auto-falls back to 0x68)
 #define IMU_ENABLED 1
 
 // ----------------------------------------------------------------------------
@@ -167,7 +167,7 @@
 #define FRONT_MASK_RIGHT_COLS 0
 
 // ----------------------------------------------------------------------------
-// IMU (MPU-6050)
+// IMU (ICM-20600 / MPU-6050)
 // ----------------------------------------------------------------------------
 #define IMU_SAMPLE_HZ 50
 #define IMU_CALIBRATION_SAMPLES 200

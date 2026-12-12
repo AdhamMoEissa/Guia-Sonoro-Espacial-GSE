@@ -89,15 +89,15 @@ static void tryInitImu(uint32_t now) {
   if (now - s_imuInit.lastAttemptMs < SENSOR_RETRY_MS) return;
   s_imuInit.lastAttemptMs = now;
 
-  Serial.println("[IMU] initialising MPU-6050...");
+  Serial.println("[IMU] initialising IMU (ICM-20600/MPU-6050)...");
   deselectTCAChannel();
   if (!s_imu.begin(Wire, IMU_I2C_ADDR)) {
-    Serial.println("[IMU] MPU-6050 FAILED (tilt compensation disabled)");
+    Serial.println("[IMU] IMU init FAILED (tilt compensation disabled)");
     return;
   }
   s_imuInit.online = true;
   s_fusion.setImu(s_imu.state());
-  Serial.println("[IMU] MPU-6050 ready");
+  Serial.println("[IMU] IMU ready");
 }
 
 static void maybeRecoverBus(uint32_t now, uint16_t observedFaults) {

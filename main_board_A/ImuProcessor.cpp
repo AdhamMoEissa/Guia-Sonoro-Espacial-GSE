@@ -3,13 +3,15 @@
 #include <Arduino.h>
 #include <math.h>
 
-// MPU-6050 register map (subset).
+// ICM-20600 / MPU-6050 register map (subset).
 static constexpr uint8_t REG_SMPLRT_DIV = 0x19;
 static constexpr uint8_t REG_CONFIG = 0x1A;
 static constexpr uint8_t REG_GYRO_CONFIG = 0x1B;
 static constexpr uint8_t REG_ACCEL_CONFIG = 0x1C;
+static constexpr uint8_t REG_ACCEL_CONFIG2 = 0x1D;
 static constexpr uint8_t REG_ACCEL_XOUT_H = 0x3B;
 static constexpr uint8_t REG_PWR_MGMT_1 = 0x6B;
+static constexpr uint8_t REG_PWR_MGMT_2 = 0x6C;
 static constexpr uint8_t REG_WHO_AM_I = 0x75;
 
 static inline int16_t be16(const uint8_t* p) {
@@ -28,7 +30,7 @@ bool ImuProcessor::readBytes(uint8_t reg, uint8_t* buffer, size_t length) {
   if (_wire == nullptr) return false;
   _wire->beginTransmission(_address);
   _wire->write(reg);
-  if (_wire->endTransmission(false) != 0) return false;
+  if (_wire->endTransmission(true) != 0) return false;
   const size_t got = _wire->requestFrom(static_cast<int>(_address), static_cast<int>(length));
   if (got != length) return false;
   for (size_t i = 0; i < length; ++i) {
@@ -86,12 +88,14 @@ bool ImuProcessor::begin(TwoWire& wire, uint8_t address) {
   const uint8_t ackErr = _wire->endTransmission();
   if (ackErr != 0) {
     Serial.printf("[IMU] no ACK at 0x%02X (Wire err=%u)\n", _address, ackErr);
-    const uint8_t altAddr = (_address == 0x68) ? 0x69 : 0x68;
+    const uint8_t altAddr = (_address == 0x69) ? 0x68 : 0x69;
     _wire->beginTransmission(altAddr);
     if (_wire->endTransmission() == 0) {
-      Serial.printf("[IMU] hint: device responded at 0x%02X (check AD0)\n", altAddr);
+      Serial.printf("[IMU] found device at fallback address 0x%02X\n", altAddr);
+      _address = altAddr;
+    } else {
+      return false;
     }
-    return false;
   }
 
   uint8_t whoAmI = 0;
@@ -99,13 +103,15 @@ bool ImuProcessor::begin(TwoWire& wire, uint8_t address) {
     Serial.printf("[IMU] failed to read WHO_AM_I at 0x%02X\n", _address);
     return false;
   }
-  // MPU-6050 reports 0x68; MPU-6500/clones commonly report 0x70, 0x71, 0x72, or 0x98.
-  if (whoAmI != 0x68 && whoAmI != 0x70 && whoAmI != 0x71 &&
-      whoAmI != 0x72 && whoAmI != 0x98) {
+  // ICM-20600 reports 0x11; MPU-6050 reports 0x68; MPU-6500/clones report 0x70/0x71/0x72/0x98.
+  if (whoAmI != 0x11 && whoAmI != 0x68 && whoAmI != 0x70 &&
+      whoAmI != 0x71 && whoAmI != 0x72 && whoAmI != 0x98) {
     Serial.printf("[IMU] unexpected WHO_AM_I=0x%02X at 0x%02X\n", whoAmI, _address);
     return false;
   }
-  Serial.printf("[IMU] detected WHO_AM_I=0x%02X at 0x%02X\n", whoAmI, _address);
+  Serial.printf("[IMU] detected %s (WHO_AM_I=0x%02X) at 0x%02X\n",
+                (whoAmI == 0x11) ? "ICM-20600" : "MPU-6050/clone",
+                whoAmI, _address);
 
   auto writeChecked = [this](uint8_t reg, uint8_t val) -> bool {
     if (!writeReg(reg, val)) {
@@ -118,10 +124,14 @@ bool ImuProcessor::begin(TwoWire& wire, uint8_t address) {
   if (!writeChecked(REG_PWR_MGMT_1, 0x80)) return false;  // device reset
   delay(100);
   if (!writeChecked(REG_PWR_MGMT_1, 0x01)) return false;  // PLL with X gyro reference
+  if (!writeChecked(REG_PWR_MGMT_2, 0x00)) return false;  // enable all accel + gyro axes
   if (!writeChecked(REG_SMPLRT_DIV, 0x04)) return false;      // 200 Hz with DLPF on
   if (!writeChecked(REG_CONFIG, IMU_DLPF_CFG)) return false;  // ~44/42 Hz
   if (!writeChecked(REG_GYRO_CONFIG, static_cast<uint8_t>(IMU_GYRO_FS_SEL << 3))) return false;
   if (!writeChecked(REG_ACCEL_CONFIG, 0x00)) return false;  // +/-2 g
+  if (whoAmI == 0x11 || whoAmI == 0x70 || whoAmI == 0x71) {
+    if (!writeChecked(REG_ACCEL_CONFIG2, 0x03)) return false;  // ~44.8 Hz accel DLPF, 1 kHz
+  }
 
   delay(IMU_CALIBRATION_SETTLE_MS);
   if (!calibrateGyro()) {
